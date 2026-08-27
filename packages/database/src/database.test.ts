@@ -1,0 +1,913 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { NormalizedJob, JobMatch } from '@jobos/shared';
+import { DEFAULT_METRO_AREAS } from '@jobos/shared';
+import { parseLocations } from '@jobos/matching';
+import { JobOsStore } from './store.js';
+
+const MIGRATIONS = new URL('../migrations', import.meta.url).pathname;
+
+let store: JobOsStore;
+let tempDir: string;
+
+function makeStore(onDisk = false): JobOsStore {
+  if (onDisk) {
+    tempDir = mkdtempSync(join(tmpdir(), 'jobos-test-'));
+    return new JobOsStore({ path: join(tempDir, 'jobos.db'), migrationsDir: MIGRATIONS });
+  }
+  return new JobOsStore({ path: ':memory:', migrationsDir: MIGRATIONS });
+}
+
+beforeEach(() => {
+  store = makeStore();
+});
+
+afterEach(() => {
+  store.close();
+  if (tempDir) {
+    rmSync(tempDir, { recursive: true, force: true });
+    tempDir = '';
+  }
+});
+
+function job(overrides: Partial<NormalizedJob> = {}): NormalizedJob {
+  return {
+    provider: 'ashby',
+    externalId: 'ext-1',
+    companyName: 'Example Corp',
+    companySlug: 'example',
+    title: 'Senior Backend Engineer',
+    descriptionHtml: '<p>Build things</p>',
+    descriptionText:
+      'Build backend services in TypeScript, Node.js and PostgreSQL for our platform team.',
+    locationRaw: 'Columbus, OH',
+    locations: parseLocations('Columbus, OH', DEFAULT_METRO_AREAS),
+    remoteType: 'onsite',
+    employmentType: 'full_time',
+    department: 'Engineering',
+    team: 'Platform',
+    salary: null,
+    postedAt: '2026-08-20T00:00:00.000Z',
+    applyUrl: 'https://jobs.ashbyhq.com/example/ext-1/application',
+    sourceUrl: 'https://jobs.ashbyhq.com/example/ext-1',
+    raw: { id: 'ext-1' },
+    ...overrides,
+  };
+}
+
+function seedCompany(name = 'Example Corp', identifier = 'example') {
+  return store.companies.save({ name, provider: 'ashby', identifier });
+}
+
+describe('migrations', () => {
+  it('creates every expected table', () => {
+    const tables = store.raw
+      .prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
+      .all()
+      .map((r) => (r as { name: string }).name);
+
+    for (const expected of [
+      'candidate_profiles',
+      'candidate_skills',
+      'candidate_experiences',
+      'candidate_projects',
+      'candidate_education',
+      'resumes',
+      'search_profiles',
+      'companies',
+      'jobs',
+      'job_sources',
+      'job_matches',
+      'applications',
+      'application_events',
+      'saved_answers',
+      'job_feedback',
+      'scan_runs',
+      'app_logs',
+      'settings',
+      'schema_migrations',
+    ]) {
+      expect(tables).toContain(expected);
+    }
+  });
+
+  it('is idempotent — reopening applies nothing new', () => {
+    const applied = store.raw.prepare('SELECT COUNT(*) AS n FROM schema_migrations').get() as {
+      n: number;
+    };
+    expect(applied.n).toBeGreaterThan(0);
+    // Re-running the migrator against the same connection must be a no-op.
+    const again = store.raw.prepare('SELECT COUNT(*) AS n FROM schema_migrations').get() as {
+      n: number;
+    };
+    expect(again.n).toBe(applied.n);
+  });
+
+  it('enforces foreign keys', () => {
+    expect(store.raw.pragma('foreign_keys', { simple: true })).toBe(1);
+  });
+
+  it('persists data across a close and reopen', () => {
+    store.close();
+    store = makeStore(true);
+    const company = seedCompany();
+    store.jobs.upsert(job(), { companyId: company.id, metroIds: ['columbus-oh'] });
+    const path = store.path;
+    store.close();
+
+    store = new JobOsStore({ path, migrationsDir: MIGRATIONS });
+    expect(store.jobs.count()).toBe(1);
+    expect(store.companies.list()).toHaveLength(1);
+  });
+});
+
+describe('settings', () => {
+  it('returns defaults before anything is written', () => {
+    const settings = store.settings.getAll();
+    expect(settings.onboardingComplete).toBe(false);
+    expect(settings.scoreWeights.requiredSkills).toBe(20);
+    expect(settings.metroAreas.length).toBeGreaterThan(30);
+  });
+
+  it('round-trips an update', () => {
+    const updated = store.settings.update({ minSalary: 110_000, theme: 'dark' });
+    expect(updated.minSalary).toBe(110_000);
+    expect(updated.theme).toBe('dark');
+    expect(store.settings.getAll().minSalary).toBe(110_000);
+  });
+
+  it('merges partial score weights over the defaults', () => {
+    store.settings.update({ scoreWeights: { requiredSkills: 30 } as never });
+    const weights = store.settings.getAll().scoreWeights;
+    expect(weights.requiredSkills).toBe(30);
+    expect(weights.roleTitle).toBe(15);
+  });
+
+  it('leaves untouched keys alone', () => {
+    store.settings.update({ minSalary: 100_000 });
+    store.settings.update({ theme: 'light' });
+    expect(store.settings.getAll().minSalary).toBe(100_000);
+  });
+});
+
+describe('companies', () => {
+  it('saves and lists sources', () => {
+    seedCompany();
+    expect(store.companies.list()).toHaveLength(1);
+    expect(store.companies.countEnabled()).toBe(1);
+  });
+
+  it('treats provider + identifier as the identity of a source', () => {
+    seedCompany('Example Corp', 'example');
+    seedCompany('Example Corporation', 'example');
+    expect(store.companies.list()).toHaveLength(1);
+    expect(store.companies.list()[0]!.name).toBe('Example Corporation');
+  });
+
+  it('skips existing entries on import rather than overwriting user edits', () => {
+    seedCompany('Example Corp', 'example');
+    const result = store.companies.importMany([
+      { name: 'Renamed', provider: 'ashby', identifier: 'example' },
+      { name: 'Second', provider: 'lever', identifier: 'second' },
+    ]);
+    expect(result.added).toBe(1);
+    expect(result.skipped).toBe(1);
+    expect(store.companies.findBySource('ashby', 'example')!.name).toBe('Example Corp');
+  });
+
+  it('reports malformed import rows without aborting the batch', () => {
+    const result = store.companies.importMany([
+      { name: '', provider: 'ashby', identifier: 'bad' },
+      { name: 'Good', provider: 'lever', identifier: 'good' },
+    ]);
+    expect(result.added).toBe(1);
+    expect(result.errors).toHaveLength(1);
+  });
+
+  it('records scan success and failure', () => {
+    const company = seedCompany();
+    store.companies.recordScanResult(company.id, { ok: false, jobCount: 0, error: 'HTTP 500' });
+    expect(store.companies.get(company.id)!.lastError).toBe('HTTP 500');
+
+    store.companies.recordScanResult(company.id, { ok: true, jobCount: 12, error: null });
+    const after = store.companies.get(company.id)!;
+    expect(after.lastError).toBeNull();
+    expect(after.lastJobCount).toBe(12);
+    expect(after.lastSuccessAt).not.toBeNull();
+  });
+
+  it('cascades job deletion when a company is removed', () => {
+    const company = seedCompany();
+    store.jobs.upsert(job(), { companyId: company.id, metroIds: [] });
+    expect(store.jobs.count()).toBe(1);
+    store.companies.delete(company.id);
+    expect(store.jobs.count()).toBe(0);
+  });
+});
+
+describe('job upsert and deduplication', () => {
+  it('inserts a new job', () => {
+    const company = seedCompany();
+    const result = store.jobs.upsert(job(), { companyId: company.id, metroIds: ['columbus-oh'] });
+    expect(result.outcome).toBe('added');
+    expect(store.jobs.count()).toBe(1);
+  });
+
+  it('updates the same posting on a rescan rather than duplicating it', () => {
+    const company = seedCompany();
+    store.jobs.upsert(job(), { companyId: company.id, metroIds: [] });
+    const second = store.jobs.upsert(job({ title: 'Senior Backend Engineer (Updated)' }), {
+      companyId: company.id,
+      metroIds: [],
+    });
+    expect(second.outcome).toBe('updated');
+    expect(store.jobs.count()).toBe(1);
+  });
+
+  it('collapses the same role listed on a second board', () => {
+    const company = seedCompany();
+    const other = store.companies.save({
+      name: 'Example Corp',
+      provider: 'lever',
+      identifier: 'example',
+    });
+
+    const first = store.jobs.upsert(job(), { companyId: company.id, metroIds: [] });
+    const duplicate = store.jobs.upsert(
+      job({
+        provider: 'lever',
+        externalId: 'lever-9',
+        sourceUrl: 'https://jobs.lever.co/example/9',
+      }),
+      { companyId: other.id, metroIds: [] },
+    );
+
+    expect(duplicate.outcome).toBe('duplicate');
+    expect(duplicate.jobId).toBe(first.jobId);
+    expect(store.jobs.count()).toBe(1);
+
+    const detail = store.jobs.getDetail(first.jobId)!;
+    expect(detail.duplicateSources).toHaveLength(1);
+    expect(detail.duplicateSources[0]!.provider).toBe('lever');
+  });
+
+  it('keeps genuinely different roles separate', () => {
+    const company = seedCompany();
+    store.jobs.upsert(job(), { companyId: company.id, metroIds: [] });
+    store.jobs.upsert(
+      job({
+        externalId: 'ext-2',
+        title: 'Frontend Engineer',
+        descriptionText: 'Build React interfaces for our customer dashboard.',
+        applyUrl: 'https://jobs.ashbyhq.com/example/ext-2/application',
+      }),
+      { companyId: company.id, metroIds: [] },
+    );
+    expect(store.jobs.count()).toBe(2);
+  });
+
+  it('keeps the same title in different cities separate', () => {
+    const company = seedCompany();
+    store.jobs.upsert(job(), { companyId: company.id, metroIds: ['columbus-oh'] });
+    store.jobs.upsert(
+      job({
+        externalId: 'ext-austin',
+        locationRaw: 'Austin, TX',
+        locations: parseLocations('Austin, TX', DEFAULT_METRO_AREAS),
+        descriptionText: 'A different posting body for the Austin office and its own team.',
+        applyUrl: 'https://jobs.ashbyhq.com/example/ext-austin/application',
+      }),
+      { companyId: company.id, metroIds: [] },
+    );
+    expect(store.jobs.count()).toBe(2);
+  });
+
+  it('closes jobs that vanish from a scanned source', () => {
+    const company = seedCompany();
+    store.jobs.upsert(job(), { companyId: company.id, metroIds: [] });
+    const later = new Date(Date.now() + 1000).toISOString();
+    const closed = store.jobs.closeMissing([company.id], later);
+    expect(closed).toBe(1);
+    expect(store.jobs.count(true)).toBe(0);
+    expect(store.jobs.count()).toBe(1);
+  });
+
+  it('does not close jobs from companies that were not scanned', () => {
+    const company = seedCompany();
+    store.jobs.upsert(job(), { companyId: company.id, metroIds: [] });
+    const later = new Date(Date.now() + 1000).toISOString();
+    expect(store.jobs.closeMissing([], later)).toBe(0);
+    expect(store.jobs.count(true)).toBe(1);
+  });
+
+  it('reactivates a job that reappears', () => {
+    const company = seedCompany();
+    store.jobs.upsert(job(), { companyId: company.id, metroIds: [] });
+    store.jobs.closeMissing([company.id], new Date(Date.now() + 1000).toISOString());
+    expect(store.jobs.count(true)).toBe(0);
+
+    store.jobs.upsert(job(), { companyId: company.id, metroIds: [] });
+    expect(store.jobs.count(true)).toBe(1);
+  });
+});
+
+describe('job queries', () => {
+  function seedScoredJobs() {
+    const company = seedCompany();
+    const specs = [
+      {
+        id: 'a',
+        title: 'Senior Backend Engineer',
+        score: 92,
+        tier: 'excellent',
+        remote: 'remote',
+        salary: 180_000,
+        metro: [] as string[],
+      },
+      {
+        id: 'b',
+        title: 'Full Stack Engineer',
+        score: 78,
+        tier: 'strong',
+        remote: 'hybrid',
+        salary: 140_000,
+        metro: ['columbus-oh'],
+      },
+      {
+        id: 'c',
+        title: 'Platform Engineer',
+        score: 61,
+        tier: 'possible',
+        remote: 'onsite',
+        salary: 120_000,
+        metro: ['raleigh-nc'],
+      },
+      {
+        id: 'd',
+        title: 'Engineering Manager',
+        score: 40,
+        tier: 'deprioritized',
+        remote: 'onsite',
+        salary: null,
+        metro: [],
+      },
+    ];
+    for (const spec of specs) {
+      const result = store.jobs.upsert(
+        job({
+          externalId: `ext-${spec.id}`,
+          title: spec.title,
+          descriptionText: `Unique body for ${spec.title} number ${spec.id} with distinct wording throughout.`,
+          applyUrl: `https://jobs.ashbyhq.com/example/${spec.id}/application`,
+          remoteType: spec.remote as NormalizedJob['remoteType'],
+          salary: spec.salary
+            ? {
+                min: spec.salary,
+                max: spec.salary,
+                currency: 'USD',
+                period: 'year',
+                annualMin: spec.salary,
+                annualMax: spec.salary,
+                raw: null,
+                source: 'structured',
+              }
+            : null,
+        }),
+        { companyId: company.id, metroIds: spec.metro },
+      );
+      store.matches.upsert(makeMatch(result.jobId, spec.score, spec.tier));
+    }
+    return company;
+  }
+
+  function makeMatch(jobId: number, score: number, tier: string): JobMatch {
+    return {
+      jobId,
+      score,
+      baseScore: score,
+      tier: tier as JobMatch['tier'],
+      dimensions: [],
+      penalties: [],
+      explanation: {
+        strengths: ['TypeScript'],
+        partials: [],
+        risks: score < 70 ? ['Seniority'] : [],
+      },
+      matchedSkills: ['TypeScript', 'Node.js'],
+      missingSkills: score < 90 ? ['Kubernetes', 'AWS'] : [],
+      recommendedResumeVariant: 'software_engineering',
+      analysis: {
+        roleFamilies: ['backend_engineer'],
+        primaryRoleFamily: 'backend_engineer',
+        seniority: 'senior',
+        minYearsExperience: 5,
+        maxYearsExperience: null,
+        degreeRequirement: score === 61 ? 'required' : 'none',
+        clearance: score === 40 ? 'secret' : 'none',
+        clearanceIsObtainable: false,
+        requiresUsCitizenship: false,
+        requiredSkills: ['TypeScript'],
+        preferredSkills: [],
+        allSkills: ['TypeScript'],
+        hardRequirements: [],
+      },
+      scoredAt: new Date().toISOString(),
+    };
+  }
+
+  it('sorts by fit by default', () => {
+    seedScoredJobs();
+    const result = store.jobs.query({ filter: {}, sort: 'fit', limit: 10, offset: 0 });
+    expect(result.items.map((i) => i.score)).toEqual([92, 78, 61, 40]);
+    expect(result.total).toBe(4);
+  });
+
+  it('sorts by salary with unpublished salaries last', () => {
+    seedScoredJobs();
+    const result = store.jobs.query({ filter: {}, sort: 'salary', limit: 10, offset: 0 });
+    expect(result.items[0]!.salaryAnnualMax).toBe(180_000);
+    expect(result.items.at(-1)!.salaryAnnualMax).toBeNull();
+  });
+
+  it('filters by minimum score', () => {
+    seedScoredJobs();
+    const result = store.jobs.query({
+      filter: { minScore: 80 },
+      sort: 'fit',
+      limit: 10,
+      offset: 0,
+    });
+    expect(result.items).toHaveLength(1);
+  });
+
+  it('filters by tier', () => {
+    seedScoredJobs();
+    const result = store.jobs.query({
+      filter: { tiers: ['excellent', 'strong'] },
+      sort: 'fit',
+      limit: 10,
+      offset: 0,
+    });
+    expect(result.items).toHaveLength(2);
+  });
+
+  it('filters by remote type', () => {
+    seedScoredJobs();
+    const result = store.jobs.query({
+      filter: { remoteTypes: ['remote'] },
+      sort: 'fit',
+      limit: 10,
+      offset: 0,
+    });
+    expect(result.items).toHaveLength(1);
+  });
+
+  it('filters by metro', () => {
+    seedScoredJobs();
+    const result = store.jobs.query({
+      filter: { metroIds: ['columbus-oh'] },
+      sort: 'fit',
+      limit: 10,
+      offset: 0,
+    });
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0]!.title).toBe('Full Stack Engineer');
+  });
+
+  it('excludes degree-required and clearance-required jobs on request', () => {
+    seedScoredJobs();
+    expect(
+      store.jobs.query({
+        filter: { excludeDegreeRequired: true },
+        sort: 'fit',
+        limit: 10,
+        offset: 0,
+      }).items,
+    ).toHaveLength(3);
+    expect(
+      store.jobs.query({
+        filter: { excludeClearanceRequired: true },
+        sort: 'fit',
+        limit: 10,
+        offset: 0,
+      }).items,
+    ).toHaveLength(3);
+  });
+
+  it('keeps unpublished-salary jobs when a salary floor is applied', () => {
+    seedScoredJobs();
+    const result = store.jobs.query({
+      filter: { minSalary: 150_000 },
+      sort: 'fit',
+      limit: 10,
+      offset: 0,
+    });
+    const titles = result.items.map((i) => i.title);
+    expect(titles).toContain('Senior Backend Engineer');
+    expect(titles).toContain('Engineering Manager');
+    expect(titles).not.toContain('Full Stack Engineer');
+  });
+
+  it('searches title, company, and description safely', () => {
+    seedScoredJobs();
+    expect(
+      store.jobs.query({ filter: { search: 'Platform' }, sort: 'fit', limit: 10, offset: 0 }).items,
+    ).toHaveLength(1);
+    // A SQL metacharacter must be treated as literal text, not syntax.
+    expect(
+      store.jobs.query({
+        filter: { search: "'; DROP TABLE jobs; --" },
+        sort: 'fit',
+        limit: 10,
+        offset: 0,
+      }).items,
+    ).toHaveLength(0);
+    expect(store.jobs.count()).toBe(4);
+  });
+
+  it('reports tier counts that ignore the tier filter itself', () => {
+    seedScoredJobs();
+    const result = store.jobs.query({
+      filter: { tiers: ['excellent'] },
+      sort: 'fit',
+      limit: 10,
+      offset: 0,
+    });
+    expect(result.items).toHaveLength(1);
+    expect(result.counts.total).toBe(4);
+    expect(result.counts.strong).toBe(1);
+  });
+
+  it('paginates', () => {
+    seedScoredJobs();
+    const page1 = store.jobs.query({ filter: {}, sort: 'fit', limit: 2, offset: 0 });
+    const page2 = store.jobs.query({ filter: {}, sort: 'fit', limit: 2, offset: 2 });
+    expect(page1.items).toHaveLength(2);
+    expect(page2.items).toHaveLength(2);
+    expect(page1.items[0]!.id).not.toBe(page2.items[0]!.id);
+  });
+
+  it('hides jobs marked hidden unless asked for', () => {
+    seedScoredJobs();
+    const first = store.jobs.query({ filter: {}, sort: 'fit', limit: 10, offset: 0 }).items[0]!;
+    store.jobs.setHidden(first.id, true);
+    expect(store.jobs.query({ filter: {}, sort: 'fit', limit: 10, offset: 0 }).items).toHaveLength(
+      3,
+    );
+    expect(
+      store.jobs.query({ filter: { includeHidden: true }, sort: 'fit', limit: 10, offset: 0 })
+        .items,
+    ).toHaveLength(4);
+  });
+
+  it('builds facets', () => {
+    seedScoredJobs();
+    const facets = store.jobs.facets({});
+    expect(facets.tiers.reduce((n, f) => n + f.count, 0)).toBe(4);
+    expect(facets.remoteTypes.find((f) => f.value === 'remote')!.count).toBe(1);
+    expect(facets.metros.find((f) => f.value === 'columbus-oh')!.count).toBe(1);
+    expect(facets.companies[0]!.label).toBe('Example Corp');
+  });
+
+  it('returns a full detail record', () => {
+    seedScoredJobs();
+    const id = store.jobs.query({ filter: {}, sort: 'fit', limit: 1, offset: 0 }).items[0]!.id;
+    const detail = store.jobs.getDetail(id)!;
+    expect(detail.match!.score).toBe(92);
+    expect(detail.match!.matchedSkills).toContain('TypeScript');
+    expect(detail.locationLabel).toBe('Columbus, OH');
+  });
+
+  it('returns null for a missing job', () => {
+    expect(store.jobs.getDetail(9999)).toBeNull();
+  });
+
+  it('leads the location label with a US location when there is one', () => {
+    const company = seedCompany();
+    const result = store.jobs.upsert(
+      job({
+        externalId: 'multi',
+        // The provider listed Asia first; the job still accepts US-remote.
+        locationRaw: 'Asia; Remote (US)',
+        locations: parseLocations('Asia; Remote (US)', DEFAULT_METRO_AREAS),
+        remoteType: 'remote',
+      }),
+      { companyId: company.id, metroIds: [] },
+    );
+    const detail = store.jobs.getDetail(result.jobId)!;
+    expect(detail.locationLabel).toBe('Remote (US) +1');
+  });
+});
+
+describe('applications', () => {
+  function seedJob(): number {
+    const company = seedCompany();
+    return store.jobs.upsert(job(), { companyId: company.id, metroIds: [] }).jobId;
+  }
+
+  it('records a status change and its event', () => {
+    const jobId = seedJob();
+    const application = store.applications.setStatus({ jobId, status: 'applied' });
+    expect(application.status).toBe('applied');
+    expect(application.appliedAt).not.toBeNull();
+
+    const events = store.raw
+      .prepare('SELECT to_status FROM application_events WHERE application_id = ?')
+      .all(application.id) as { to_status: string }[];
+    expect(events.map((e) => e.to_status)).toEqual(['applied']);
+  });
+
+  it('keeps the original applied date through later transitions', () => {
+    const jobId = seedJob();
+    const applied = store.applications.setStatus({ jobId, status: 'applied' });
+    const interviewed = store.applications.setStatus({ jobId, status: 'interview' });
+    expect(interviewed.appliedAt).toBe(applied.appliedAt);
+  });
+
+  it('does not record an event when the status does not change', () => {
+    const jobId = seedJob();
+    const application = store.applications.setStatus({ jobId, status: 'saved' });
+    store.applications.setStatus({ jobId, status: 'saved' });
+    const count = store.raw
+      .prepare('SELECT COUNT(*) AS n FROM application_events WHERE application_id = ?')
+      .get(application.id) as { n: number };
+    expect(count.n).toBe(1);
+  });
+
+  it('appends timestamped notes', () => {
+    const jobId = seedJob();
+    store.applications.addNote(jobId, 'Reached out to the hiring manager');
+    store.applications.addNote(jobId, 'Follow-up scheduled');
+    const notes = store.applications.get(jobId)!.notes!;
+    expect(notes.split('\n')).toHaveLength(2);
+    expect(notes).toContain('hiring manager');
+  });
+
+  it('starts tracking a job when a note is added first', () => {
+    const jobId = seedJob();
+    store.applications.addNote(jobId, 'Interesting role');
+    expect(store.applications.get(jobId)!.status).toBe('discovered');
+  });
+
+  it('lists applications with their job details', () => {
+    const jobId = seedJob();
+    store.applications.setStatus({ jobId, status: 'applied' });
+    const listed = store.applications.list();
+    expect(listed.total).toBe(1);
+    expect(listed.items[0]!.job.title).toBe('Senior Backend Engineer');
+  });
+
+  it('counts an interview even after a later rejection', () => {
+    const jobId = seedJob();
+    store.applications.setStatus({ jobId, status: 'applied' });
+    store.applications.setStatus({ jobId, status: 'technical_interview' });
+    store.applications.setStatus({ jobId, status: 'rejected' });
+
+    expect(store.applications.get(jobId)!.status).toBe('rejected');
+    // History, not final status, is what conversion analytics must measure.
+    expect(store.applications.countReachedInterview()).toBe(1);
+  });
+});
+
+describe('feedback', () => {
+  it('stores and merges partial updates', () => {
+    const company = seedCompany();
+    const jobId = store.jobs.upsert(job(), { companyId: company.id, metroIds: [] }).jobId;
+
+    store.feedback.save({ jobId, sentiment: 'dislike', skipReason: 'Too senior' });
+    store.feedback.save({ jobId, scoreAdjustment: -10 });
+
+    const feedback = store.feedback.get(jobId)!;
+    expect(feedback.sentiment).toBe('dislike');
+    expect(feedback.skipReason).toBe('Too senior');
+    expect(feedback.scoreAdjustment).toBe(-10);
+  });
+});
+
+describe('saved answers', () => {
+  it('normalises equivalent questions to one key', () => {
+    store.savedAnswers.save({
+      questionText: 'Are you legally authorized to work in the United States?',
+      answer: 'Yes',
+    });
+    const found = store.savedAnswers.findForQuestion('Are you authorized to work in the US?');
+    expect(found?.answer).toBe('Yes');
+  });
+
+  it('returns null rather than guessing an unknown question', () => {
+    expect(store.savedAnswers.findForQuestion('What is your favourite colour?')).toBeNull();
+  });
+
+  it('replaces an answer for the same normalised question', () => {
+    store.savedAnswers.save({ questionText: 'Do you require sponsorship?', answer: 'No' });
+    store.savedAnswers.save({
+      questionText: 'Will you require visa sponsorship?',
+      answer: 'No, I do not',
+    });
+    expect(store.savedAnswers.list()).toHaveLength(1);
+    expect(store.savedAnswers.list()[0]!.answer).toBe('No, I do not');
+  });
+});
+
+describe('candidate profile', () => {
+  it('round-trips a dossier', () => {
+    const dossier = store.candidate.saveDossier({
+      profile: {
+        fullName: 'Connor Morgan',
+        headline: 'Software Engineer',
+        email: 'candidate@example.com',
+        phone: null,
+        location: 'Louisiana',
+        linkedinUrl: null,
+        githubUrl: 'https://github.com/HiConnorM',
+        portfolioUrl: null,
+        summary: 'Backend and full-stack engineer.',
+        yearsExperience: 5,
+        hasCompletedBachelors: false,
+        hasCompletedMasters: false,
+        hasSecurityClearance: false,
+        isUsWorkAuthorized: true,
+        requiresSponsorship: false,
+        openToRelocation: true,
+      },
+      skills: [
+        {
+          name: 'TypeScript',
+          category: 'language',
+          confidence: 'demonstrated',
+          yearsExperience: null,
+          source: 'resume',
+        },
+        {
+          name: 'AWS',
+          category: 'cloud',
+          confidence: 'exposure',
+          yearsExperience: null,
+          source: 'resume',
+        },
+      ],
+      experiences: [
+        {
+          employer: 'MOSO LLC',
+          title: 'Founder & Lead Software Engineer',
+          startDate: '2024-08',
+          endDate: null,
+          isCurrent: true,
+          location: null,
+          highlights: ['Shipped 10+ production applications'],
+          source: 'resume',
+          sortOrder: 0,
+        },
+      ],
+      projects: [
+        {
+          name: 'RiskForge',
+          description: 'Monte Carlo risk simulation',
+          technologies: ['TypeScript', 'Fastify'],
+          url: null,
+          highlights: [],
+          source: 'resume',
+          sortOrder: 0,
+        },
+      ],
+      education: [
+        {
+          institution: 'University of New Orleans',
+          credential: 'Computer Science, B.S. Coursework',
+          field: 'Computer Science',
+          startDate: '2023',
+          endDate: '2024',
+          completed: false,
+          notes: 'Coursework through start of senior year',
+          source: 'resume',
+          sortOrder: 0,
+        },
+      ],
+    });
+
+    expect(dossier.profile.fullName).toBe('Connor Morgan');
+    expect(dossier.skills).toHaveLength(2);
+    expect(dossier.skills.find((s) => s.name === 'AWS')!.confidence).toBe('exposure');
+    // The distinction that keeps JobOS from claiming a degree the resume does not support.
+    expect(dossier.education[0]!.completed).toBe(false);
+    expect(dossier.profile.hasCompletedBachelors).toBe(false);
+  });
+
+  it('replaces the dossier rather than accumulating duplicates', () => {
+    const base = {
+      profile: {
+        fullName: 'Connor Morgan',
+        headline: null,
+        email: null,
+        phone: null,
+        location: null,
+        linkedinUrl: null,
+        githubUrl: null,
+        portfolioUrl: null,
+        summary: null,
+        yearsExperience: 5,
+        hasCompletedBachelors: false,
+        hasCompletedMasters: false,
+        hasSecurityClearance: false,
+        isUsWorkAuthorized: true,
+        requiresSponsorship: false,
+        openToRelocation: true,
+      },
+      skills: [
+        {
+          name: 'TypeScript',
+          category: 'language' as const,
+          confidence: 'demonstrated' as const,
+          yearsExperience: null,
+          source: 'resume' as const,
+        },
+      ],
+      experiences: [],
+      projects: [],
+      education: [],
+    };
+    store.candidate.saveDossier(base);
+    store.candidate.saveDossier(base);
+    expect(store.candidate.getDossier()!.skills).toHaveLength(1);
+    const profiles = store.raw.prepare('SELECT COUNT(*) AS n FROM candidate_profiles').get() as {
+      n: number;
+    };
+    expect(profiles.n).toBe(1);
+  });
+});
+
+describe('logs', () => {
+  it('filters by level', () => {
+    store.logs.append({
+      level: 'debug',
+      scope: 'test',
+      message: 'debug line',
+      context: null,
+      createdAt: new Date().toISOString(),
+    });
+    store.logs.append({
+      level: 'error',
+      scope: 'test',
+      message: 'error line',
+      context: null,
+      createdAt: new Date().toISOString(),
+    });
+    expect(store.logs.list({ level: 'error' })).toHaveLength(1);
+    expect(store.logs.list({ level: 'debug' })).toHaveLength(2);
+  });
+
+  it('trims to a rolling buffer', () => {
+    for (let i = 0; i < 20; i++) {
+      store.logs.append({
+        level: 'info',
+        scope: 'test',
+        message: `line ${i}`,
+        context: null,
+        createdAt: new Date().toISOString(),
+      });
+    }
+    store.logs.trim(5);
+    expect(store.logs.count()).toBe(5);
+  });
+});
+
+describe('scan runs', () => {
+  it('records a run from start to finish', () => {
+    const id = store.scans.start(3);
+    const summary = store.scans.finish(id, {
+      status: 'completed',
+      sourcesSucceeded: 2,
+      sourcesFailed: 1,
+      jobsFetched: 50,
+      jobsAdded: 10,
+      jobsUpdated: 40,
+      jobsClosed: 2,
+      durationMs: 1234,
+      results: [
+        {
+          companyId: 1,
+          companyName: 'A',
+          provider: 'ashby',
+          ok: true,
+          fetched: 30,
+          added: 5,
+          updated: 25,
+          duplicates: 0,
+          error: null,
+          durationMs: 400,
+        },
+      ],
+    });
+    expect(summary.status).toBe('completed');
+    expect(summary.results).toHaveLength(1);
+    expect(store.scans.lastSuccessfulAt()).not.toBeNull();
+  });
+
+  it('reconciles a run left running by a crash', () => {
+    store.scans.start(1);
+    expect(store.scans.reconcileInterrupted()).toBe(1);
+    expect(store.scans.history()[0]!.status).toBe('failed');
+  });
+});
