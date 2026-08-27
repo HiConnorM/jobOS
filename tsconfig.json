@@ -1,0 +1,13 @@
+{
+  "files": [],
+  "references": [
+    { "path": "./packages/shared" },
+    { "path": "./packages/database" },
+    { "path": "./packages/matching" },
+    { "path": "./packages/job-sources" },
+    { "path": "./packages/resume" },
+    { "path": "./packages/application-assistant" },
+    { "path": "./packages/ui" },
+    { "path": "./apps/desktop" }
+  ]
+}

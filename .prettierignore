@@ -1,0 +1,9 @@
+node_modules
+dist
+dist-electron
+out
+coverage
+native
+pnpm-lock.yaml
+packages/database/migrations
+tests/fixtures

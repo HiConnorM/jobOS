@@ -1,0 +1,39 @@
+{
+  "name": "jobos",
+  "version": "0.1.0",
+  "private": true,
+  "description": "JobOS — local-only automated job search and application assistant",
+  "license": "UNLICENSED",
+  "type": "module",
+  "engines": {
+    "node": ">=20.11.0"
+  },
+  "packageManager": "pnpm@10.33.2",
+  "scripts": {
+    "dev": "pnpm --filter @jobos/desktop dev",
+    "build": "pnpm -r --filter './packages/**' build && pnpm --filter @jobos/desktop build",
+    "typecheck": "tsc -b --pretty",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "format": "prettier --write \"**/*.{ts,tsx,json,md,css}\"",
+    "format:check": "prettier --check \"**/*.{ts,tsx,json,md,css}\"",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "db:generate": "pnpm --filter @jobos/database db:generate",
+    "check": "pnpm typecheck && pnpm lint && pnpm test",
+    "rebuild:native": "node scripts/build-native.mjs"
+  },
+  "devDependencies": {
+    "@electron/rebuild": "^4.2.0",
+    "@eslint/js": "^9.17.0",
+    "@types/node": "^22.10.5",
+    "eslint": "^9.17.0",
+    "eslint-plugin-react-hooks": "^5.1.0",
+    "globals": "^15.14.0",
+    "prettier": "^3.4.2",
+    "typescript": "^5.7.3",
+    "typescript-eslint": "^8.19.1",
+    "vite-node": "^6.0.0",
+    "vitest": "^2.1.8"
+  }
+}
