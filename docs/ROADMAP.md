@@ -1,0 +1,78 @@
+# Roadmap
+
+## Phase 0 — Engineering foundation ✅
+
+pnpm monorepo, Electron + React + TypeScript + SQLite, migrations, secure IPC,
+linting, formatting, tests, build scripts.
+
+The one hard problem was `better-sqlite3` needing different binaries for Node and
+Electron; `scripts/build-native.mjs` builds and verifies both.
+
+## Phase 1 — Job discovery ✅
+
+Six ATS adapters (Ashby, Lever, Greenhouse, SmartRecruiters, Workable, Recruitee)
+plus a generic JSON-feed adapter. Company registry with test/scan/import/export,
+102 verified starter companies, normalisation, layered deduplication, a polite
+rate-limited HTTP client, and the scanner with per-source failure isolation.
+
+Verified live: 4,263 real postings fetched from 9 boards, 844 deduplicated.
+
+## Phase 2 — Candidate matching ✅
+
+Self-contained PDF text extraction (no external binary), profile parsing that
+refuses to overstate credentials, and the deterministic scoring engine —
+10 dimensions, 14 penalty types, full explanations, hard-requirement detection,
+salary and location parsing, resume-variant recommendation.
+
+## Phase 3 — Job search UX ✅
+
+Dashboard, Discover with filters/sorting/facets and a detail pane, keyboard
+navigation (J/K/A/S/X/Enter), ⌘K command palette, Companies, Resumes, Settings,
+Diagnostics, and a first-run flow with a profile review step.
+
+## Phase 4 — Application tracking ✅
+
+Twelve-stage pipeline with full transition history, notes, resume-used tracking,
+and analytics: interview rate by role family, resume variant, salary band, and
+work arrangement; missing-skill aggregation; metro opportunity analysis.
+
+## Phase 5 — Application assistant 🔨 partial
+
+**Done:** saved-answer store with question-key normalisation, a 20-question
+catalogue, seeding from verified profile facts only, and `savedAnswers:prepare`
+which assembles the recommended resume plus matched answers and explicitly flags
+what it will not answer.
+
+**Not done:** a dedicated Apply screen surfacing that prep next to the opened
+posting, and optional local Playwright form-filling. The default will remain
+fill → human review → human submit.
+
+## Phase 6 — Intelligence 🔨 partial
+
+**Done:** conversion analytics from real local history, missing-skill frequency
+across good matches, metro opportunity with true median salary.
+
+**Not done:** feeding outcomes back into scoring. The data model supports it —
+`job_feedback.score_adjustment` already applies — but nothing learns from it yet.
+This should wait until there is enough application history to be meaningful.
+
+## Known gaps
+
+- **Packaging.** `electron-builder` is not configured; the app runs from source.
+  Native binaries and migrations need to ship as extra resources.
+- **Renderer tests.** No component-level coverage.
+- **SmartRecruiters / Workable.** Adapters are written and correct against their
+  documented shapes, but neither returned data for any sampled company, so
+  neither seeds starter entries. See [JOB_SOURCES.md](JOB_SOURCES.md).
+- **Local AI.** The provider interface and availability check exist; no feature
+  consumes it yet.
+- **Resume generation.** Variants reference manually supplied files. Generating
+  them from verified facts is deliberately deferred — it is the feature most
+  likely to fabricate something.
+
+## Next, in order
+
+1. Package the app so it can be launched without a terminal.
+2. The Apply screen — Phase 5's user-visible half.
+3. Renderer tests for Discover filtering and the scoring breakdown.
+4. Feed application outcomes into scoring, once there is history to learn from.
