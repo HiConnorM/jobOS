@@ -1,0 +1,236 @@
+@import './animations.css';
+
+/*
+ * JobOS design tokens.
+ *
+ * Dark-first, because this is a tool people keep open while working. The palette
+ * is intentionally low-chroma so the only saturated colour on screen is a fit
+ * score or a status — the two things that should pull the eye in a dense list.
+ */
+
+:root {
+  color-scheme: dark;
+
+  /* Surfaces, from deepest to most raised. */
+  --bg-base: #0b0d12;
+  --bg-sunken: #080a0e;
+  --bg-surface: #11141b;
+  --bg-raised: #171b24;
+  --bg-overlay: #1c212c;
+  --bg-hover: rgba(255, 255, 255, 0.04);
+  --bg-active: rgba(255, 255, 255, 0.07);
+  --bg-selected: rgba(94, 129, 244, 0.13);
+
+  --border-subtle: rgba(255, 255, 255, 0.06);
+  --border-default: rgba(255, 255, 255, 0.1);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --border-focus: #5e81f4;
+
+  --text-primary: #e8eaf0;
+  --text-secondary: #9aa2b4;
+  --text-tertiary: #6b7386;
+  --text-disabled: #4a5162;
+  --text-inverse: #0b0d12;
+
+  --accent: #5e81f4;
+  --accent-hover: #7191f7;
+  --accent-subtle: rgba(94, 129, 244, 0.14);
+  --accent-border: rgba(94, 129, 244, 0.4);
+
+  /* Tier colours. Green→amber→grey reads as quality without being loud. */
+  --tier-excellent: #3ecf8e;
+  --tier-excellent-bg: rgba(62, 207, 142, 0.13);
+  --tier-strong: #5e81f4;
+  --tier-strong-bg: rgba(94, 129, 244, 0.13);
+  --tier-possible: #e0a85c;
+  --tier-possible-bg: rgba(224, 168, 92, 0.13);
+  --tier-deprioritized: #6b7386;
+  --tier-deprioritized-bg: rgba(107, 115, 134, 0.13);
+
+  --success: #3ecf8e;
+  --success-bg: rgba(62, 207, 142, 0.12);
+  --warning: #e0a85c;
+  --warning-bg: rgba(224, 168, 92, 0.12);
+  --danger: #f0616d;
+  --danger-bg: rgba(240, 97, 109, 0.12);
+  --info: #5eb3f4;
+  --info-bg: rgba(94, 179, 244, 0.12);
+
+  --font-sans:
+    ui-sans-serif, -apple-system, 'SF Pro Text', 'Segoe UI', Inter, system-ui, sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace;
+
+  --text-2xs: 10.5px;
+  --text-xs: 11.5px;
+  --text-sm: 12.5px;
+  --text-base: 13.5px;
+  --text-md: 15px;
+  --text-lg: 18px;
+  --text-xl: 22px;
+  --text-2xl: 28px;
+  --text-3xl: 36px;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 9px;
+  --radius-xl: 13px;
+  --radius-full: 999px;
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.35);
+  --shadow-lg: 0 16px 40px rgba(0, 0, 0, 0.45);
+
+  --sidebar-width: 208px;
+  --header-height: 46px;
+  --transition: 120ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+
+  --bg-base: #f7f8fa;
+  --bg-sunken: #eef0f4;
+  --bg-surface: #ffffff;
+  --bg-raised: #ffffff;
+  --bg-overlay: #ffffff;
+  --bg-hover: rgba(0, 0, 0, 0.035);
+  --bg-active: rgba(0, 0, 0, 0.06);
+  --bg-selected: rgba(74, 106, 214, 0.1);
+
+  --border-subtle: rgba(0, 0, 0, 0.07);
+  --border-default: rgba(0, 0, 0, 0.11);
+  --border-strong: rgba(0, 0, 0, 0.18);
+
+  --text-primary: #12151c;
+  --text-secondary: #545c6e;
+  --text-tertiary: #79808f;
+  --text-disabled: #a4aab6;
+  --text-inverse: #ffffff;
+
+  --accent: #4a6ad6;
+  --accent-hover: #3d5cc4;
+  --accent-subtle: rgba(74, 106, 214, 0.1);
+  --accent-border: rgba(74, 106, 214, 0.35);
+
+  --tier-excellent: #1a9e63;
+  --tier-excellent-bg: rgba(26, 158, 99, 0.1);
+  --tier-strong: #4a6ad6;
+  --tier-strong-bg: rgba(74, 106, 214, 0.1);
+  --tier-possible: #b8791f;
+  --tier-possible-bg: rgba(184, 121, 31, 0.1);
+  --tier-deprioritized: #79808f;
+  --tier-deprioritized-bg: rgba(121, 128, 143, 0.1);
+
+  --success: #1a9e63;
+  --success-bg: rgba(26, 158, 99, 0.1);
+  --warning: #b8791f;
+  --warning-bg: rgba(184, 121, 31, 0.1);
+  --danger: #d43f4c;
+  --danger-bg: rgba(212, 63, 76, 0.1);
+  --info: #2b82c9;
+  --info-bg: rgba(43, 130, 201, 0.1);
+
+  --shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.06);
+  --shadow-md: 0 4px 12px rgba(16, 24, 40, 0.09);
+  --shadow-lg: 0 16px 40px rgba(16, 24, 40, 0.14);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  font-family: var(--font-sans);
+  font-size: var(--text-base);
+  line-height: 1.5;
+  color: var(--text-primary);
+  background: var(--bg-base);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  overflow: hidden;
+}
+
+h1,
+h2,
+h3,
+h4,
+h5,
+h6,
+p,
+figure {
+  margin: 0;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+a {
+  color: var(--accent);
+  text-decoration: none;
+}
+a:hover {
+  text-decoration: underline;
+}
+
+::selection {
+  background: var(--accent-subtle);
+}
+
+:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
+/* Thin, self-effacing scrollbars — the app is dense enough already. */
+::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border-default);
+  border-radius: var(--radius-full);
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--border-strong);
+  background-clip: content-box;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
