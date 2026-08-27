@@ -1,0 +1,117 @@
+SELECTED ENGINEERING PROJECTS
+CONNOR MORGAN
+github.com/HiConnorM/
+RISKFORGE | TypeScript, Fastify, PostgreSQL, Prisma, Redis, BullMQ, Docker
+riskforge
+SOFTWARE ENGINEER | BACKEND & DISTRIBUTED SYSTEMS | FULL-STACK | AI AUTOMATION
+• Built a deterministic Monte Carlo risk-simulation platform with 2 runnable services and 5 shared libraries, separating a pure
+Louisiana | Remote & Nationwide Relocation | (555) 555-0100 | candidate@example.com
+mathematical engine from API, queue, cache, configuration, and persistence concerns.
+linkedin.com/in/the-connor-morgan | github.com/HiConnorM
+• Implemented portfolio VaR, Expected Shortfall, drawdown, GBM paths, Student-t fat tails, covariance estimation, correlation stress,
+PROFESSIONAL SUMMARY
+and Cholesky decomposition for simulations ranging from 1,000 to 5,000,000 paths.
+• Designed an idempotent Fastify API and BullMQ worker architecture with dual Zod validation, Redis result caching, configurable
+Software engineer and technical founder with 5+ years spanning full-stack product development, backend services, technical
+concurrency, unrecoverable-error handling, health checks, and structured Pino logging with secret redaction.
+operations, and IT support. Architected 10+ production applications, integrated 15+ external services, and built event-driven, queue-
+• Established pnpm monorepo boundaries, Docker Compose infrastructure, CI typecheck/lint/smoke gates, seeded reproducibility,
+backed, data-intensive systems using TypeScript, Node.js, Python, React, PostgreSQL, Redis, Docker, and cloud CI/CD. Owns the
+and versioned simulation outputs for auditability.
+complete SDLC from requirements and system design through testing, deployment, observability, security, and production support,
+github.com/HiConnorM/
+with hands-on experience in Monte Carlo simulation, microservices, REST APIs, asynchronous processing, mobile development, and
+TRIEFROG - VISUAL PROJECT OS | Next.js, NestJS, Fastify, Prisma, PostgreSQL, Redis, BullMQ,
+triefrog
+AI-assisted engineering.
+MinIO, SSE
+• Architected a repository intelligence platform with a Next.js frontend and 8 NestJS/Fastify microservices for authentication,
+TECHNICAL SKILLS
+connectors, scanning, graph generation, checks, documentation, search, and real-time updates.
+Languages: TypeScript, JavaScript, Python, SQL, C++, C#, Java, Dart, Swift, HTML5, CSS3
+• Built an asynchronous scan pipeline that clones repositories, runs 7 pluggable analyzers, stores snapshots in S3-compatible MinIO,
+Backend & Data: Node.js, Express.js, NestJS, Fastify, REST APIs, PostgreSQL, Prisma, Supabase, Redis, BullMQ, MinIO, Zod
+upserts entities and edges to PostgreSQL, and fans out BullMQ events to downstream services.
+Frontend & Mobile: React, Next.js, Vue.js, Tailwind CSS, Flutter, React Native, SwiftUI, PWA, responsive UI
+• Implemented Redis pub/sub and Server-Sent Events for real-time scan progress, Postgres full-text search, RBAC/JWT foundations,
+Cloud & DevOps: Docker, Docker Compose, Vercel, GitHub Actions, CI/CD, Git, Linux, environment management, monitoring
+encrypted repository-token storage, Swagger documentation, and Docker Compose orchestration.
+Engineering: System design, microservices, distributed systems, API design, database modeling, async jobs, testing, security, Agile
+• Generated 7 documentation types and structured shippability findings from detected routes, schemas, environment variables,
+AI & Quant: LLM APIs, Claude Code, Cursor, n8n, workflow automation, Monte Carlo methods, VaR/ES, statistical modeling; exposure to
+scripts, deployment configuration, technology stacks, and security signals.
+Spark, kdb+/q, R, AWS
+github.com/HiConnorM/sol-
+SOL CYCLE | Next.js 16, React 19, TypeScript, Vitest, PWA, Capacitor-ready
+PROFESSIONAL EXPERIENCE
+cycle-app
+• Developed a privacy-first, local-only cycle and symptom tracker with 100% on-device storage, no account requirement, static export,
+Aug 2024 - Present
+MOSO LLC | Founder & Lead Software Engineer
+service-worker caching, and a PWA architecture prepared for iOS packaging.
+• Architected and shipped 10+ production web, mobile, and internal applications across 7 client engagements using TypeScript,
+• Engineered a deterministic prediction system using recency-weighted averages across the latest 4 cycles, standard-deviation
+React, Next.js, Node.js, PostgreSQL, Supabase, Flutter, and cloud infrastructure.
+ranges, 4 confidence tiers, symptom lead indicators, PMDD trend analysis, and pain-pattern heuristics.
+• Built 25+ production features and 15+ third-party integrations spanning authentication, email, analytics, scheduling, payments,
+• Created 29 Vitest unit tests covering the prediction engine, PMDD profiles, and safety-gated heuristics; added schema migration,
+content workflows, AI services, search, and business automation.
+data export/delete, onboarding, reporting, and transparent prediction explanations.
+• Automated high-volume operational and content workflows, eliminating an estimated 60-80% of repetitive work and saving 20+ staff
+• Applied safety constraints including minimum 2-cycle evidence gates, non-diagnostic language, privacy consent, medical
+hours per week across recurring client processes.
+disclaimers, and immediate crisis-resource escalation for high-risk symptom input.
+• Standardized Git-based CI/CD, environment configuration, and Vercel deployment across 20+ releases, cutting average deployment
+github.com/HiConnorM/
+STOPTIMER | Swift, SwiftUI, MVVM, XCTest, iOS
+time by approximately 75% and reducing manual release steps by 80%.
+StopTimer
+• Designed relational schemas, REST APIs, reusable component libraries, background jobs, webhook flows, caching strategies, and
+• Built a native iOS precision game with one-directional MVVM architecture, monotonic nanosecond timing, persistent local
+role-aware administration interfaces for multiple concurrent products.
+progression, grade-based haptics, rewards, cosmetics, achievements, and accessibility-aware motion effects.
+• Owned end-to-end delivery from discovery and architecture through implementation, test strategy, deployment, monitoring, incident
+• Implemented 5 game modes, 7 accuracy grades, difficulty-ramped targets, 4 combo multipliers, stage progression, local ranking,
+resolution, documentation, and ongoing maintenance.
+streak tracking, and deterministic reward calculations.
+• Introduced AI-assisted engineering and automation workflows with Claude Code, Cursor, LLM APIs, and n8n, accelerating
+• Separated views, view models, services, models, and reusable components; added XCTest coverage for scoring thresholds, reward
+prototyping and feature delivery by approximately 2-3x while preserving code review and test gates.
+tables, combo growth/reset, and persistence round trips.
+Jun 2021 - Aug 2024
+NORTH CYPRESS FITNESS | Software Developer & Technical Operations Lead
+ADDITIONAL ENGINEERING WORK
+• Developed 10+ internal automations, reporting workflows, and digital tools that reduced recurring administrative effort by 40-60%
+and shortened member-service turnaround by approximately 50%.
+Ryomi / Osusume: recommendation and discovery products using modern full-stack architecture; YouTube2MP3 Microservice: isolated
+API-driven media processing; Georges Mexican Restaurant / Geaux Wild Rehab / Blue Sky Counseling: production client platforms with
+• Supported 25+ employees and 1,500+ member records across 8+ business-critical platforms, including membership, scheduling,
+responsive interfaces, SEO/AEO, forms, transactional email, analytics, accessibility, and cloud deployment.
+point-of-sale, access control, communications, websites, and reporting systems.
+• Managed 30+ workstations, tablets, printers, network devices, and point-of-sale endpoints while maintaining 99%+ availability during
+EDUCATION
+operating hours.
+UNIVERSITY OF NEW ORLEANS | Computer Science, B.S. Coursework 2023 - 2024
+• Resolved 90%+ of software, hardware, account-access, and connectivity incidents on the same business day; reduced repeat
+Completed coursework through the start of senior year; concentration in software development with a mathematics minor track.
+support issues by approximately 35% through root-cause fixes and documentation.
+2021 - 2023
+BATON ROUGE COMMUNITY COLLEGE • Led software selection, configuration, data cleanup, migration, user acceptance testing, vendor coordination, rollout, and staff | Computer Science Coursework
+training for new operational systems.
+Relevant study: data structures and algorithms, object-oriented programming, databases, software design, calculus, linear algebra,
+and computer systems.
+• Created 15+ technical SOPs and onboarding guides, reducing setup time for new employees by approximately 40% and improving
+troubleshooting consistency across shifts.
+Nov 2020 - Jun 2021
+ASHLEY FURNITURE | IT Support Specialist
+• Provided Tier 1/2 support to 25+ users across 30+ Windows endpoints, point-of-sale terminals, printers, scanners, peripherals, user
+accounts, and business applications.
+• Resolved an average of 20+ support requests per week with approximately 90% same-day closure, minimizing downtime in a high-
+traffic retail environment.
+• Installed, configured, patched, and validated 15+ workstation and peripheral deployments while supporting account provisioning,
+employee onboarding, and secure access.
+• Documented 20+ recurring issues and repeatable resolution procedures, reducing average troubleshooting time by approximately
+35% and improving escalation quality.
+• Performed hardware diagnostics, software remediation, connectivity troubleshooting, inventory tracking, and vendor escalation while
+maintaining reliable point-of-sale operations.
+Connor Morgan | Software Engineer Connor Morgan | Software Engineer
