@@ -1,0 +1,19 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "outDir": "./out/tsc-node",
+    "types": ["node"],
+    "lib": ["ES2023"],
+    "noEmit": false
+  },
+  "include": ["electron/**/*.ts"],
+  "references": [
+    { "path": "../../packages/shared" },
+    { "path": "../../packages/database" },
+    { "path": "../../packages/matching" },
+    { "path": "../../packages/job-sources" },
+    { "path": "../../packages/resume" },
+    { "path": "../../packages/application-assistant" }
+  ]
+}

@@ -1,0 +1,35 @@
+{
+  "name": "@jobos/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "dist-electron/main/index.cjs",
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "start": "electron-vite preview",
+    "package": "electron-vite build && electron-builder",
+    "clean": "rm -rf dist dist-electron out *.tsbuildinfo"
+  },
+  "dependencies": {
+    "@jobos/application-assistant": "workspace:*",
+    "@jobos/database": "workspace:*",
+    "@jobos/job-sources": "workspace:*",
+    "@jobos/matching": "workspace:*",
+    "@jobos/resume": "workspace:*",
+    "@jobos/shared": "workspace:*",
+    "@jobos/ui": "workspace:*",
+    "better-sqlite3": "^11.8.1"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^7.6.12",
+    "@types/react": "^18.3.18",
+    "@types/react-dom": "^18.3.5",
+    "@vitejs/plugin-react": "^4.3.4",
+    "electron": "^33.3.1",
+    "electron-vite": "^2.3.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "vite": "^5.4.11"
+  }
+}
