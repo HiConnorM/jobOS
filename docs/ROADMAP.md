@@ -89,11 +89,17 @@ the split.
   neither seeds starter entries. See [JOB_SOURCES.md](JOB_SOURCES.md).
 - **Local AI.** The provider interface and availability check exist; no feature
   consumes it yet.
-- **Enterprise ATS platforms.** Workday, iCIMS, Taleo, and SuccessFactors are
-  recognised by the canonical URL resolver, but there is no adapter for them —
-  they are reachable only through per-employer JSON-LD career pages today.
+- **Enterprise ATS platforms.** Workday, iCIMS, Taleo, Oracle Cloud, and
+  SuccessFactors are recognised by the canonical URL resolver, and their
+  individual job pages are readable via JSON-LD — a pasted job URL works. What
+  does not work is adding one as a _scannable_ source: their search pages are
+  JavaScript apps carrying no markup, verified against live pages for Workday,
+  iCIMS, Oracle Cloud, Cisco, and Lockheed Martin. Reaching them would need
+  either a documented API (none is public) or driving a browser, which is a much
+  larger commitment than it looks.
 - **Sitemap discovery.** Not implemented; adding a JSON-LD source still means
-  pasting the career-page URL.
+  pasting the career-page URL. This is the most likely route to enterprise
+  coverage — a sitemap of job detail URLs, each of which does carry markup.
 - **Resume generation.** Variants reference manually supplied files. Generating
   them from verified facts is deliberately deferred — it is the feature most
   likely to fabricate something.

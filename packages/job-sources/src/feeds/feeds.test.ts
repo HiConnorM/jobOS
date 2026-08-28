@@ -379,6 +379,26 @@ describe('extractJobPostings', () => {
     expect(found!.applicantLocationRequirements).toContain('USA');
   });
 
+  /**
+   * Observed live on Kaiser Permanente's career pages, which emit the string
+   * `"False"`. Reading that as "unknown" would let the URL resolver follow a
+   * link the page has explicitly said does not accept applications.
+   */
+  it('reads directApply written as a string, as real sites emit it', () => {
+    expect(extractJobPostings(page({ ...posting, directApply: 'False' }))[0]!.directApply).toBe(
+      false,
+    );
+    expect(extractJobPostings(page({ ...posting, directApply: 'True' }))[0]!.directApply).toBe(
+      true,
+    );
+    expect(
+      extractJobPostings(page({ ...posting, directApply: 'maybe' }))[0]!.directApply,
+    ).toBeNull();
+    expect(
+      extractJobPostings(page({ ...posting, directApply: undefined }))[0]!.directApply,
+    ).toBeNull();
+  });
+
   it('takes a plain-string identifier as well as a PropertyValue', () => {
     const [found] = extractJobPostings(page({ ...posting, identifier: 'PLAIN-99' }));
     expect(found!.identifier).toBe('PLAIN-99');

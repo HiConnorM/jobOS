@@ -69,11 +69,28 @@ employer as an `Employer: Title` prefix. Fields the feed does not state come bac
 `null` rather than guessed; an invented employer name poisons deduplication
 across every other source.
 
-**`feeds/jsonld.ts`** — schema.org `JobPosting` extraction. This matters more
-than it looks: Google requires this markup for a page to appear in Google Jobs,
-so most large employers publish it, including the banks, insurers, hospitals, and
-manufacturers whose ATS platforms have no usable public API. Postings are found
-whether the page emits a bare object, an array, or an `@graph`.
+**`feeds/jsonld.ts`** — schema.org `JobPosting` extraction. Google requires this
+markup for a page to appear in Google Jobs, so most large employers publish it —
+including the banks, insurers, hospitals, and manufacturers whose ATS platforms
+have no usable public API. Postings are found whether the page emits a bare
+object, an array, or an `@graph`.
+
+Where this does and does not reach, checked against live pages rather than
+assumed:
+
+| Page type                                        | Markup?                        |
+| ------------------------------------------------ | ------------------------------ |
+| Employer job **detail** page (Workday, iCIMS, …) | Usually yes                    |
+| Employer **search / index** page                 | No — these are JavaScript apps |
+
+So an enterprise employer's individual postings are readable by pasting a job
+URL, and their search pages are not addable as a scannable source. The gap is
+recorded in [ROADMAP.md](ROADMAP.md) rather than papered over.
+
+The spec says `directApply` is a boolean, but real emitters write the string
+`"True"` / `"False"` — Kaiser Permanente's pages do. Both are read; anything else
+stays `null`, meaning unknown. Getting this wrong would let the URL resolver
+follow a link a page has explicitly said does not take applications.
 
 ## Implemented adapters
 

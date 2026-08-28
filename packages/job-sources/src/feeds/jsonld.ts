@@ -134,10 +134,29 @@ function toJobPosting(node: RawRecord): JsonLdJobPosting | null {
     jobLocationType: asString(node.jobLocationType),
     applicantLocationRequirements: extractApplicantRequirements(node),
     salary: extractSalary(node),
-    directApply: typeof node.directApply === 'boolean' ? node.directApply : null,
+    directApply: asJsonLdBoolean(node.directApply),
     url: asString(node.url),
     opportunityClass: classifyOpportunity(employmentType),
   };
+}
+
+/**
+ * Read a schema.org boolean.
+ *
+ * The spec says boolean, but CMS plugins routinely emit the string `"True"` or
+ * `"False"` instead — Kaiser Permanente's career pages do exactly this. Taking
+ * only real booleans would read their explicit "you cannot apply here" as
+ * "unknown", and the URL resolver would then send the user to a page that does
+ * not take applications. Anything unrecognised stays null, which means unknown.
+ */
+function asJsonLdBoolean(value: unknown): boolean | null {
+  if (typeof value === 'boolean') return value;
+  if (typeof value === 'string') {
+    const normalized = value.trim().toLowerCase();
+    if (normalized === 'true') return true;
+    if (normalized === 'false') return false;
+  }
+  return null;
 }
 
 /** `identifier` is either a string or a PropertyValue object. */
