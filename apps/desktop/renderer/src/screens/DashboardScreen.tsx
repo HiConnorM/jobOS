@@ -75,7 +75,7 @@ export function DashboardScreen() {
         {!hasJobs ? (
           <EmptyState
             title="No jobs discovered yet"
-            description="JobOS scans the public job boards of the companies in your registry. Run your first scan to populate the queue."
+            description="JobOS scans the sources in your registry — employer job boards and remote-work boards alike. Run your first scan to populate the queue."
             action={
               <Button variant="primary" onClick={() => void invoke('scan:run', {})}>
                 Run the first scan
@@ -279,7 +279,7 @@ export function DashboardScreen() {
             >
               <span>{data.activeJobs.toLocaleString()} active postings</span>
               <span>{data.totalJobs.toLocaleString()} stored</span>
-              <span>{data.companiesEnabled} companies enabled</span>
+              <span>{data.sourcesEnabled} sources enabled</span>
             </div>
           </>
         )}

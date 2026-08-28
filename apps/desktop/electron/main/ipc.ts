@@ -485,7 +485,7 @@ function buildHandlers(): HandlerMap {
         scanRunning: scanner.isRunning,
         activeJobs: store.jobs.count(true),
         totalJobs: store.jobs.count(),
-        companiesEnabled: store.sources.countEnabled(),
+        sourcesEnabled: store.sources.countEnabled(),
       };
     },
 
@@ -538,7 +538,8 @@ function buildHandlers(): HandlerMap {
         databaseSizeBytes: databaseSizeBytes(store.db),
         jobCount: store.jobs.count(),
         activeJobCount: store.jobs.count(true),
-        companyCount: store.sources.count(),
+        configuredSourceCount: store.sources.count(),
+        employerCount: store.employers.count(),
         applicationCount: store.applications.count(),
         logCount: store.logs.count(),
         aiProviderAvailable: ai.available,

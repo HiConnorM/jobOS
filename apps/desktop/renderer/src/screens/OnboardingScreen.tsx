@@ -550,8 +550,8 @@ export function OnboardingScreen({ onComplete }: { onComplete: () => void }) {
             description="JobOS reads public job boards directly from employers. The starter registry contains boards verified to be live."
           >
             {registryResult ? (
-              <Callout tone="success" title={`${registryResult.added} companies added`}>
-                You can add, edit, or disable any of them on the Companies screen at any time.
+              <Callout tone="success" title={`${registryResult.added} sources added`}>
+                You can add, edit, or disable any of them on the Sources screen at any time.
               </Callout>
             ) : (
               <Callout tone="info">

@@ -124,6 +124,29 @@ describe('canonical promotion by provenance', () => {
     expect(detail.canonicalSource!.priority).toBe(SOURCE_PRIORITY.EMPLOYER_ATS);
   });
 
+  /**
+   * `JobSourceRef.id` is the occurrence row's id while `discoveredVia.id` is a
+   * source-config id. Comparing them is comparing two different id spaces, and
+   * the detail pane did exactly that — showing "Discovered via X" on every job
+   * whose canonical source *was* X.
+   */
+  it('exposes the source id an occurrence came from, distinct from its own id', () => {
+    // Several sources first, so the source ids run ahead of the occurrence ids
+    // and the two identities provably diverge rather than coinciding at 1.
+    aggregator('Remote OK', 'remoteok');
+    aggregator('Jobicy', 'jobicy', 'geo=usa');
+    const ashby = employerAts('Acme Corp');
+
+    const result = store.jobs.upsert(posting(), ctx(ashby));
+    const detail = store.jobs.getDetail(result.jobId)!;
+
+    expect(detail.canonicalSource!.sourceConfigId).toBe(ashby.id);
+    expect(detail.discoveredVia!.id).toBe(ashby.id);
+    // The occurrence's own id is a row identity, not the source's.
+    expect(detail.canonicalSource!.id).toBe(1);
+    expect(detail.canonicalSource!.sourceConfigId).not.toBe(detail.canonicalSource!.id);
+  });
+
   it('keeps the aggregator as discoveredVia after promotion', () => {
     const remoteok = aggregator('Remote OK', 'remoteok');
     const ashby = employerAts('Acme Corp');
@@ -135,6 +158,8 @@ describe('canonical promotion by provenance', () => {
     expect(detail.discoveredVia!.name).toBe('Remote OK');
     expect(detail.occurrences).toHaveLength(2);
     expect(detail.occurrences.filter((o) => o.isCanonical)).toHaveLength(1);
+    // After promotion the two genuinely differ, which is when the UI shows both.
+    expect(detail.discoveredVia!.id).not.toBe(detail.canonicalSource!.sourceConfigId);
   });
 
   /**

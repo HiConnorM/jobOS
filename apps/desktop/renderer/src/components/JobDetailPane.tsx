@@ -377,7 +377,8 @@ export function JobDetailPane({ jobId, onClose }: { jobId: number; onClose: () =
               surfaced the job still gets credit and the user can judge how the
               job reached them.
             */}
-            {detail.discoveredVia && detail.discoveredVia.id !== detail.canonicalSource?.id ? (
+            {detail.discoveredVia &&
+            detail.discoveredVia.id !== detail.canonicalSource?.sourceConfigId ? (
               <ProvenanceRow label="Discovered via">
                 <span>{detail.discoveredVia.name}</span>
               </ProvenanceRow>

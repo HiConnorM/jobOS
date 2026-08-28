@@ -67,7 +67,8 @@ export function DiagnosticsScreen() {
                     label="Jobs stored"
                     value={`${info.data.jobCount} (${info.data.activeJobCount} active)`}
                   />
-                  <InfoRow label="Companies" value={String(info.data.companyCount)} />
+                  <InfoRow label="Sources" value={String(info.data.configuredSourceCount)} />
+                  <InfoRow label="Employers" value={String(info.data.employerCount)} />
                   <InfoRow label="Applications" value={String(info.data.applicationCount)} />
                   <InfoRow label="Local AI" value={info.data.aiProviderLabel} />
                 </div>

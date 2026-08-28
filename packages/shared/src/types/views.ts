@@ -44,7 +44,14 @@ export interface JobListItem {
 }
 
 export interface JobSourceRef {
+  /** The occurrence row's own id — not a source id. */
   id: number;
+  /**
+   * The configured source this occurrence came from, or null if that source has
+   * since been deleted. Compare against `JobDetail.discoveredVia.id`; comparing
+   * `id` there would be comparing two different id spaces.
+   */
+  sourceConfigId: number | null;
   provider: SourceProvider;
   sourceName: string | null;
   sourceKind: SourceKind | null;
@@ -148,7 +155,7 @@ export interface DashboardSummary {
   scanRunning: boolean;
   activeJobs: number;
   totalJobs: number;
-  companiesEnabled: number;
+  sourcesEnabled: number;
 }
 
 export interface FacetCount {
@@ -248,7 +255,9 @@ export interface DiagnosticsInfo {
   databaseSizeBytes: number;
   jobCount: number;
   activeJobCount: number;
-  companyCount: number;
+  /** Configured sources — not to be confused with JobListItem.sourceCount. */
+  configuredSourceCount: number;
+  employerCount: number;
   applicationCount: number;
   logCount: number;
   aiProviderAvailable: boolean;

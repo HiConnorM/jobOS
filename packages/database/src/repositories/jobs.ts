@@ -448,6 +448,7 @@ export class JobRepository {
 
     const occurrences: JobSourceRef[] = occurrenceRows.map((row) => ({
       id: row.id,
+      sourceConfigId: row.source_config_id,
       provider: row.provider as SourceProvider,
       sourceName: row.sourceName,
       sourceKind: row.sourceKind as JobSourceRef['sourceKind'],
