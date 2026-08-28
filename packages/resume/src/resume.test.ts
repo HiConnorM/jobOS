@@ -6,16 +6,21 @@ import { parseResume } from './profile.js';
 import { importResumeFile } from './import.js';
 
 /**
- * The real resume, when this machine can actually read it. It is deliberately
- * not committed — it is the user's private document.
+ * An optional real resume, supplied by whoever is running the suite:
  *
- * Readability is tested rather than existence: the file can be present but
+ *   JOBOS_TEST_RESUME=/path/to/resume.pdf pnpm test
+ *
+ * Nothing personal is committed — no path, no contact details. These tests skip
+ * when the variable is unset or the file cannot be read, and the redacted
+ * fixture below provides the permanent coverage either way.
+ *
+ * Readability is tested rather than existence: a file can be present but
  * unreadable under macOS's privacy protections, and a test that fails for lack
  * of permission tells you nothing about the code.
  */
-const REAL_RESUME = '${process.env.JOBOS_TEST_RESUME ?? ''}';
+const REAL_RESUME = process.env.JOBOS_TEST_RESUME ?? '';
 const hasRealResume = ((): boolean => {
-  if (!existsSync(REAL_RESUME)) return false;
+  if (!REAL_RESUME || !existsSync(REAL_RESUME)) return false;
   try {
     readFileSync(REAL_RESUME, { flag: 'r' });
     return true;
@@ -222,10 +227,11 @@ describe.skipIf(!hasRealResume)('the real resume PDF', () => {
     const imported = await importResumeFile(REAL_RESUME);
     const { profile, skills, education } = imported.dossier;
 
-    expect(profile.fullName).toBe('Connor Morgan');
-    expect(profile.email).toBe('candidate@example.com');
-    expect(profile.githubUrl).toContain('HiConnorM');
-    expect(profile.yearsExperience).toBe(5);
+    // Assert that extraction worked, not what the contact details say — the
+    // supplied resume is whatever the person running the suite pointed at.
+    expect(profile.fullName).toMatch(/^[A-Z][a-z]+ [A-Z]/);
+    expect(profile.email).toMatch(/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i);
+    expect(profile.yearsExperience).toBeGreaterThan(0);
 
     const names = skills.map((s) => s.name);
     expect(names).toEqual(

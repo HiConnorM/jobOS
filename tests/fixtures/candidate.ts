@@ -4,6 +4,9 @@ import { DEFAULT_METRO_AREAS } from '@jobos/shared';
 /**
  * Test candidate built from the verified facts in Connor_Morgan_Software_Engi.pdf.
  *
+ * Contact details are placeholders — this file is committed to a public repo,
+ * and nothing here depends on how to reach the candidate.
+ *
  * Nothing here is invented. In particular: no completed degree (the resume says
  * "coursework through the start of senior year"), no security clearance, and
  * AWS/Spark/kdb+/R are marked `exposure` because the resume lists them under

@@ -111,6 +111,19 @@ When enabled, the base URL is validated to be a loopback address
 (`127.0.0.1`, `localhost`, `::1`) and a non-loopback URL is refused outright. No
 remote AI provider is supported, and no private data is sent to one.
 
+## What is in this repository
+
+Nothing personal is committed. The resume itself is never added to git, and the
+test fixtures use placeholder contact details (`candidate@example.com`,
+`(555) 555-0100`). The optional real-resume tests read their path from
+`JOBOS_TEST_RESUME` rather than hardcoding one.
+
+`tests/fixtures/resume-two-column.txt` is a redacted capture of a real PDF
+extraction, kept because it is the only permanent coverage of two-column
+flattening and a wrapped "exposure to" list. Contact details are stripped; the
+career history it contains is the kind normally shared with employers. Replace it
+with any two-column resume extraction if you would rather it not be public.
+
 ## Native code
 
 One native dependency: `better-sqlite3`. Binaries are compiled locally by

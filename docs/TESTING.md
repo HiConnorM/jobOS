@@ -42,11 +42,20 @@ matters — usually because it was a real bug.
 | `resume`                        |    30 | PDF extraction, profile parsing, degree honesty                    |
 | `tests/scan-pipeline`           |    17 | End-to-end scan, failure isolation, idempotency                    |
 
-3 resume tests are skipped when the real PDF is not readable on this machine. A
-**redacted** capture of its extracted text is committed instead, so the two
-hardest real-world cases stay covered everywhere: two-column flattening that puts
-a section heading before the name, and an "exposure to" list that wraps across an
-unrelated interleaved line.
+3 resume tests are opt-in. Point them at a real PDF to run them:
+
+```bash
+JOBOS_TEST_RESUME=/path/to/your-resume.pdf pnpm test
+```
+
+No resume path or contact detail is committed. They skip when the variable is
+unset or the file cannot be read, and they assert that extraction _worked_
+rather than what any particular resume says.
+
+A **redacted** capture of a real two-column extraction is committed instead, so
+the two hardest real-world cases stay covered everywhere: two-column flattening
+that puts a section heading before the name, and an "exposure to" list that wraps
+across an unrelated interleaved line.
 
 ## Cases that exist because something broke
 

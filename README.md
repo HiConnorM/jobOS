@@ -120,3 +120,4 @@ works without it.
 - [SECURITY.md](docs/SECURITY.md) — the privacy boundary and Electron hardening
 - [TESTING.md](docs/TESTING.md) — what is covered, and the bugs behind the tests
 - [ROADMAP.md](docs/ROADMAP.md) — what is done, partial, and missing
+- [CONTRIBUTING.md](CONTRIBUTING.md) — setup, conventions, and where things live
