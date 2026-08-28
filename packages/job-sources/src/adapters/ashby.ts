@@ -1,5 +1,5 @@
-import type { CompanySource, NormalizedJob, SalaryInfo } from '@jobos/shared';
-import { AppError } from '@jobos/shared';
+import type { SourceConfig, NormalizedJob, SalaryInfo } from '@jobos/shared';
+import { AppError, SOURCE_PRIORITY } from '@jobos/shared';
 import { buildStructuredSalary, periodFromInterval } from '@jobos/matching';
 import type { FetchContext, JobSourceAdapter } from '../types.js';
 import { asArray, asBoolean, asNumber, asRecord, asString } from '../types.js';
@@ -23,7 +23,7 @@ export const ashbyAdapter: JobSourceAdapter = {
 
   endpointFor: (identifier) => `${BASE}/${encodeURIComponent(identifier)}?includeCompensation=true`,
 
-  async fetchJobs(source: CompanySource, context: FetchContext): Promise<NormalizedJob[]> {
+  async fetchJobs(source: SourceConfig, context: FetchContext): Promise<NormalizedJob[]> {
     const url = ashbyAdapter.endpointFor(source.identifier);
     const payload = await context.http.fetchJson<unknown>(url, {
       ...(context.signal ? { signal: context.signal } : {}),
@@ -55,8 +55,9 @@ export const ashbyAdapter: JobSourceAdapter = {
         normalizeJob({
           provider: 'ashby',
           externalId: id,
-          companyName: source.name,
-          companySlug: source.identifier,
+          employerName: source.name,
+          sourceIdentifier: source.identifier,
+          priority: SOURCE_PRIORITY.EMPLOYER_ATS,
           title,
           descriptionHtml: asString(job.descriptionHtml),
           descriptionPlain: asString(job.descriptionPlain),

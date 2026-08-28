@@ -6,7 +6,7 @@ export type ScreenId =
   | 'dashboard'
   | 'discover'
   | 'applications'
-  | 'companies'
+  | 'sources'
   | 'resumes'
   | 'analytics'
   | 'settings'
@@ -23,7 +23,7 @@ const PRIMARY: NavItem[] = [
   { id: 'dashboard', label: 'Dashboard', icon: '◈', shortcut: '1' },
   { id: 'discover', label: 'Discover', icon: '⌕', shortcut: '2' },
   { id: 'applications', label: 'Applications', icon: '▤', shortcut: '3' },
-  { id: 'companies', label: 'Companies', icon: '⬡', shortcut: '4' },
+  { id: 'sources', label: 'Sources', icon: '⬡', shortcut: '4' },
   { id: 'resumes', label: 'Resumes', icon: '❑', shortcut: '5' },
   { id: 'analytics', label: 'Analytics', icon: '◧', shortcut: '6' },
 ];

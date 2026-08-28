@@ -1,5 +1,5 @@
-import type { CompanySource, NormalizedJob } from '@jobos/shared';
-import { AppError } from '@jobos/shared';
+import type { SourceConfig, NormalizedJob } from '@jobos/shared';
+import { AppError, SOURCE_PRIORITY } from '@jobos/shared';
 import type { FetchContext, JobSourceAdapter } from '../types.js';
 import { asArray, asBoolean, asRecord, asString } from '../types.js';
 import { joinLocations, normalizeJob } from '../normalize.js';
@@ -21,7 +21,7 @@ export const workableAdapter: JobSourceAdapter = {
 
   endpointFor: (identifier) => `${BASE}/${encodeURIComponent(identifier)}?details=true`,
 
-  async fetchJobs(source: CompanySource, context: FetchContext): Promise<NormalizedJob[]> {
+  async fetchJobs(source: SourceConfig, context: FetchContext): Promise<NormalizedJob[]> {
     const url = workableAdapter.endpointFor(source.identifier);
     const payload = await context.http.fetchJson<unknown>(url, {
       ...(context.signal ? { signal: context.signal } : {}),
@@ -61,8 +61,9 @@ export const workableAdapter: JobSourceAdapter = {
         normalizeJob({
           provider: 'workable',
           externalId: shortcode,
-          companyName,
-          companySlug: source.identifier,
+          employerName: companyName,
+          sourceIdentifier: source.identifier,
+          priority: SOURCE_PRIORITY.EMPLOYER_ATS,
           title,
           descriptionHtml: descriptionHtml || null,
           locationRaw: joinLocations([

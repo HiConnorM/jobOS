@@ -1,4 +1,5 @@
-import type { AtsProvider, RemoteType, SalaryPeriod, ParsedLocation } from './job.js';
+import type { RemoteType, SalaryPeriod, ParsedLocation } from './job.js';
+import type { OpportunityClass, SourceAttribution, SourceKind, SourceProvider } from './source.js';
 import type { ApplicationStatus } from './application.js';
 import type {
   DimensionScore,
@@ -14,9 +15,16 @@ import type { ResumeVariant } from './candidate.js';
 export interface JobListItem {
   id: number;
   title: string;
-  companyId: number;
-  companyName: string;
-  provider: AtsProvider;
+  employerId: number;
+  employerName: string;
+  provider: SourceProvider;
+  /** Name of the source currently supplying the canonical record. */
+  canonicalSourceName: string | null;
+  /** Name of the source that found this job first, when it differs. */
+  discoveredViaName: string | null;
+  /** How many distinct sources have reported this job. */
+  sourceCount: number;
+  opportunityClass: OpportunityClass;
   locationLabel: string;
   remoteType: RemoteType;
   salaryLabel: string | null;
@@ -35,13 +43,37 @@ export interface JobListItem {
   sentiment: 'like' | 'dislike' | null;
 }
 
+export interface JobSourceRef {
+  id: number;
+  provider: SourceProvider;
+  sourceName: string | null;
+  sourceKind: SourceKind | null;
+  sourceUrl: string;
+  applyUrl: string;
+  priority: number;
+  isCanonical: boolean;
+  firstSeenAt: string;
+  lastSeenAt: string;
+  attribution: SourceAttribution | null;
+}
+
 export interface JobDetail {
   id: number;
-  provider: AtsProvider;
+  provider: SourceProvider;
   externalId: string;
-  companyId: number;
-  companyName: string;
+  employerId: number;
+  employerName: string;
+  employerDomain: string | null;
+  employerCareerUrl: string | null;
   companyIndustry: string | null;
+  opportunityClass: OpportunityClass;
+  tags: string[];
+  /** The source supplying the canonical description and application URL. */
+  canonicalSource: JobSourceRef | null;
+  /** Where this job was first spotted, retained even after promotion. */
+  discoveredVia: { id: number; name: string; provider: SourceProvider } | null;
+  /** Every source that has reported this job, canonical first. */
+  occurrences: JobSourceRef[];
   title: string;
   descriptionHtml: string | null;
   descriptionText: string;
@@ -64,8 +96,6 @@ export interface JobDetail {
   applyUrl: string;
   sourceUrl: string;
   isActive: boolean;
-  /** Other source records that resolved to this same canonical job. */
-  duplicateSources: { provider: AtsProvider; sourceUrl: string; companyName: string }[];
   match: {
     score: number;
     baseScore: number;
@@ -242,4 +272,37 @@ export interface SourceTestResult {
   sampleTitles: string[];
   error: string | null;
   durationMs: number;
+}
+
+/**
+ * Per-source performance. The point is deciding whether a board earns its
+ * scan: raw volume is easy, but "unique jobs I would not otherwise have seen,
+ * that turned into interviews" is what actually matters.
+ */
+export interface SourcePerformance {
+  sourceId: number;
+  name: string;
+  provider: SourceProvider;
+  sourceKind: SourceKind;
+  enabled: boolean;
+  priority: number;
+  /** Postings this source reported, including ones it lost to a better source. */
+  fetched: number;
+  /** Jobs no other source reported. */
+  unique: number;
+  /** Jobs it reported that another source also had. */
+  duplicates: number;
+  duplicateRate: number;
+  /** Jobs where this source currently supplies the canonical record. */
+  canonical: number;
+  /** Jobs it first discovered but later lost to a higher-priority source. */
+  promotedAway: number;
+  highFit: number;
+  applications: number;
+  interviews: number;
+  offers: number;
+  /** Median age in days of the postings it currently carries. */
+  medianAgeDays: number | null;
+  lastSuccessAt: string | null;
+  lastError: string | null;
 }

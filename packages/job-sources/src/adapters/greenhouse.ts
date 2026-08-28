@@ -1,5 +1,5 @@
-import type { CompanySource, NormalizedJob, SalaryInfo } from '@jobos/shared';
-import { AppError, decodeHtmlEntities } from '@jobos/shared';
+import type { SourceConfig, NormalizedJob, SalaryInfo } from '@jobos/shared';
+import { AppError, decodeHtmlEntities, SOURCE_PRIORITY } from '@jobos/shared';
 import { buildStructuredSalary, periodFromInterval } from '@jobos/matching';
 import type { FetchContext, JobSourceAdapter } from '../types.js';
 import { asArray, asNumber, asRecord, asString } from '../types.js';
@@ -23,7 +23,7 @@ export const greenhouseAdapter: JobSourceAdapter = {
 
   endpointFor: (identifier) => `${BASE}/${encodeURIComponent(identifier)}/jobs?content=true`,
 
-  async fetchJobs(source: CompanySource, context: FetchContext): Promise<NormalizedJob[]> {
+  async fetchJobs(source: SourceConfig, context: FetchContext): Promise<NormalizedJob[]> {
     const url = greenhouseAdapter.endpointFor(source.identifier);
     const payload = await context.http.fetchJson<unknown>(url, {
       ...(context.signal ? { signal: context.signal } : {}),
@@ -59,8 +59,9 @@ export const greenhouseAdapter: JobSourceAdapter = {
         normalizeJob({
           provider: 'greenhouse',
           externalId: id,
-          companyName: asString(job.company_name) ?? source.name,
-          companySlug: source.identifier,
+          employerName: asString(job.company_name) ?? source.name,
+          sourceIdentifier: source.identifier,
+          priority: SOURCE_PRIORITY.EMPLOYER_ATS,
           title,
           descriptionHtml,
           locationRaw: joinLocations([locationName, ...officeNames]),

@@ -270,6 +270,7 @@ export class ScanRepository {
       jobsAdded: number;
       jobsUpdated: number;
       jobsClosed: number;
+      jobsPromoted: number;
       durationMs: number;
       results: ScanSourceResult[];
     },
@@ -285,6 +286,7 @@ export class ScanRepository {
         jobsAdded: summary.jobsAdded,
         jobsUpdated: summary.jobsUpdated,
         jobsClosed: summary.jobsClosed,
+        jobsPromoted: summary.jobsPromoted,
         durationMs: summary.durationMs,
         results: stringifyJson(summary.results),
       })
@@ -343,6 +345,7 @@ function toScanSummary(row: typeof scanRuns.$inferSelect): ScanRunSummary {
     jobsAdded: row.jobsAdded,
     jobsUpdated: row.jobsUpdated,
     jobsClosed: row.jobsClosed,
+    jobsPromoted: row.jobsPromoted,
     durationMs: row.durationMs,
     results: parseJson<ScanSourceResult[]>(row.results, []),
   };

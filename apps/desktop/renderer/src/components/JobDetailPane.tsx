@@ -1,5 +1,10 @@
 import { useState } from 'react';
-import type { ApplicationStatus, DimensionScore, JobDetail } from '@jobos/shared';
+import type {
+  ApplicationStatus,
+  DimensionScore,
+  JobDetail,
+  SourceAttribution,
+} from '@jobos/shared';
 import {
   APPLICATION_STATUS_LABELS,
   MATCH_TIER_LABELS,
@@ -7,6 +12,7 @@ import {
   ROLE_FAMILY_LABELS,
   SCORE_DIMENSION_LABELS,
   SENIORITY_LABELS,
+  SOURCE_KIND_LABELS,
   formatRelativeDate,
 } from '@jobos/shared';
 import {
@@ -52,6 +58,19 @@ export function JobDetailPane({ jobId, onClose }: { jobId: number; onClose: () =
   if (!job.data) return <ErrorBlock message="That job no longer exists." />;
 
   const detail = job.data;
+
+  // Each board's required credit is shown once, however many of its postings
+  // contributed to this record.
+  const attributions: SourceAttribution[] = detail
+    ? [
+        ...new Map(
+          detail.occurrences
+            .map((occurrence) => occurrence.attribution)
+            .filter((a): a is SourceAttribution => a !== null)
+            .map((a) => [a.text, a]),
+        ).values(),
+      ]
+    : [];
   const match = detail.match;
 
   const setStatus = async (status: ApplicationStatus): Promise<void> => {
@@ -98,7 +117,7 @@ export function JobDetailPane({ jobId, onClose }: { jobId: number; onClose: () =
               {detail.title}
             </h2>
             <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)' }}>
-              {detail.companyName}
+              {detail.employerName}
               {detail.companyIndustry ? ` · ${detail.companyIndustry}` : ''}
             </div>
           </div>
@@ -309,19 +328,142 @@ export function JobDetailPane({ jobId, onClose }: { jobId: number; onClose: () =
           </section>
         ) : null}
 
-        {/* Duplicate sources */}
-        {detail.duplicateSources.length > 0 ? (
-          <section>
-            <SectionHeading>Also listed on</SectionHeading>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
-              {detail.duplicateSources.map((source) => (
-                <Badge key={source.sourceUrl} tone="neutral">
-                  {source.provider}
+        {/* Provenance */}
+        <section>
+          <SectionHeading>Where this came from</SectionHeading>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}>
+            <ProvenanceRow label="Employer">
+              <span>{detail.employerName}</span>
+              {detail.employerDomain ? (
+                <span style={{ color: 'var(--text-tertiary)' }}> · {detail.employerDomain}</span>
+              ) : null}
+              {detail.employerCareerUrl ? (
+                <>
+                  {' '}
+                  <a
+                    href={detail.employerCareerUrl}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      void invoke('jobs:openExternal', { url: detail.employerCareerUrl! });
+                    }}
+                    style={{ color: 'var(--accent)', textDecoration: 'none' }}
+                  >
+                    careers ↗
+                  </a>
+                </>
+              ) : null}
+            </ProvenanceRow>
+
+            {detail.canonicalSource ? (
+              <ProvenanceRow label="Canonical source">
+                <span>{detail.canonicalSource.sourceName ?? detail.canonicalSource.provider}</span>
+                <Badge tone="neutral">
+                  {detail.canonicalSource.sourceKind
+                    ? SOURCE_KIND_LABELS[detail.canonicalSource.sourceKind]
+                    : detail.canonicalSource.provider}
                 </Badge>
+                <Badge
+                  tone={detail.canonicalSource.priority >= 90 ? 'success' : 'neutral'}
+                  mono
+                  title="Provenance priority"
+                >
+                  P{detail.canonicalSource.priority}
+                </Badge>
+              </ProvenanceRow>
+            ) : null}
+
+            {/*
+              Kept even after an employer posting takes over, so the board that
+              surfaced the job still gets credit and the user can judge how the
+              job reached them.
+            */}
+            {detail.discoveredVia && detail.discoveredVia.id !== detail.canonicalSource?.id ? (
+              <ProvenanceRow label="Discovered via">
+                <span>{detail.discoveredVia.name}</span>
+              </ProvenanceRow>
+            ) : null}
+
+            {detail.occurrences.length > 1 ? (
+              <ProvenanceRow label="Also listed on">
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                  {detail.occurrences
+                    .filter((occurrence) => !occurrence.isCanonical)
+                    .map((occurrence) => (
+                      <a
+                        key={`${occurrence.id}-${occurrence.sourceUrl}`}
+                        href={occurrence.sourceUrl}
+                        onClick={(e) => {
+                          e.preventDefault();
+                          void invoke('jobs:openExternal', { url: occurrence.sourceUrl });
+                        }}
+                        style={{ textDecoration: 'none' }}
+                        title={`Seen ${formatRelativeDate(occurrence.lastSeenAt)}`}
+                      >
+                        <Badge tone="neutral">
+                          {occurrence.sourceName ?? occurrence.provider} ↗
+                        </Badge>
+                      </a>
+                    ))}
+                </div>
+              </ProvenanceRow>
+            ) : null}
+
+            <ProvenanceRow label="Original application">
+              <a
+                href={detail.applyUrl}
+                onClick={(e) => {
+                  e.preventDefault();
+                  void invoke('jobs:openExternal', { url: detail.applyUrl });
+                }}
+                style={{
+                  color: 'var(--accent)',
+                  textDecoration: 'none',
+                  wordBreak: 'break-all',
+                  fontSize: 'var(--text-xs)',
+                }}
+              >
+                {detail.applyUrl} ↗
+              </a>
+            </ProvenanceRow>
+          </div>
+
+          {/*
+            Several boards make attribution a condition of using their feed, so
+            it is rendered wherever their data is shown rather than buried in
+            settings.
+          */}
+          {attributions.length > 0 ? (
+            <div
+              style={{
+                marginTop: 'var(--space-3)',
+                paddingTop: 'var(--space-2)',
+                borderTop: '1px solid var(--border-subtle)',
+                fontSize: 'var(--text-2xs)',
+                color: 'var(--text-tertiary)',
+                lineHeight: 1.6,
+              }}
+            >
+              {attributions.map((attribution) => (
+                <div key={attribution.text}>
+                  {attribution.url ? (
+                    <a
+                      href={attribution.url}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        void invoke('jobs:openExternal', { url: attribution.url! });
+                      }}
+                      style={{ color: 'inherit' }}
+                    >
+                      {attribution.text}
+                    </a>
+                  ) : (
+                    attribution.text
+                  )}
+                </div>
               ))}
             </div>
-          </section>
-        ) : null}
+          ) : null}
+        </section>
 
         {/* Description */}
         <section>
@@ -557,6 +699,35 @@ function ExplanationList({
             <span style={{ color: 'var(--text-secondary)' }}>{item}</span>
           </div>
         ))}
+      </div>
+    </div>
+  );
+}
+
+function ProvenanceRow({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div style={{ display: 'flex', gap: 'var(--space-3)', alignItems: 'baseline' }}>
+      <div
+        style={{
+          fontSize: 'var(--text-2xs)',
+          color: 'var(--text-tertiary)',
+          minWidth: 110,
+          flexShrink: 0,
+        }}
+      >
+        {label}
+      </div>
+      <div
+        style={{
+          fontSize: 'var(--text-sm)',
+          display: 'flex',
+          alignItems: 'center',
+          gap: 5,
+          flexWrap: 'wrap',
+          minWidth: 0,
+        }}
+      >
+        {children}
       </div>
     </div>
   );

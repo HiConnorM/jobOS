@@ -557,9 +557,9 @@ function JobTable({
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
               }}
-              title={job.companyName}
+              title={job.employerName}
             >
-              {job.companyName}
+              {job.employerName}
             </div>
 
             <div style={{ minWidth: 0, display: 'flex', alignItems: 'center', gap: 5 }}>

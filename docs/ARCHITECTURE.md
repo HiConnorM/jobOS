@@ -106,21 +106,37 @@ and each adapter is testable against a stored fixture with no network.
 
 The same role is routinely posted to several boards with different ids. Matching
 is tried strongest-first: provider + external id, then a content fingerprint,
-then company + normalised title + coarse location, then a normalised apply URL.
-Extra sources are recorded against the canonical job rather than shown twice.
+then employer + normalised title + coarse location, then a normalised apply URL.
+
+### Who a job belongs to, and where it was found, are different questions
+
+An Ashby board is one employer; Remote OK is hundreds. `employers` and
+`source_configs` are therefore separate tables, and every source that reports a
+posting gets a row in `job_source_occurrences`.
+
+One of those occurrences is canonical and supplies what the user sees — the
+description, the salary, and the application URL. Which one wins is decided by
+**provenance priority, never recency**: an aggregator listing a job today does
+not outrank the employer's own posting from last week. When a higher-priority
+source turns up, the record is promoted to it and the source that found it first
+is kept as `discoveredVia`, so credit and history survive.
 
 ### Scanning tolerates broken sources
 
-One company's 500 must not end the scan. Each source is fetched, normalised, and
-persisted independently; a failure is recorded against that company and the run
-continues. Postings are only closed for companies that actually answered — a
-source that errored says nothing about whether its jobs are still open.
+One board's 500 must not end the scan. Each source is fetched, normalised, and
+persisted independently; a failure is recorded against that source and the run
+continues. Postings are only closed for sources that actually answered — a source
+that errored says nothing about whether its jobs are still open, and an
+occurrence from any other source keeps a job alive.
 
 ## Data flow: a scan
 
-1. `Scanner.run()` loads enabled companies and starts a `scan_runs` row.
-2. For each company: pick the adapter, fetch, normalise, upsert with dedupe.
-3. Close postings not seen this run, from companies that answered.
+1. `Scanner.run()` loads enabled sources and starts a `scan_runs` row. Discovery
+   sources are skipped entirely, as are keyed sources with no credential, and any
+   source still inside its publisher-stated minimum interval.
+2. For each source: pick the adapter, fetch, normalise, resolve the employer,
+   upsert with dedupe and canonical promotion.
+3. Close postings not seen this run, from sources that answered.
 4. `JobScorer.scoreAll()` re-scores every stored job.
 5. Finish the run; emit `scan:finished` and `jobs:changed` to the renderer.
 

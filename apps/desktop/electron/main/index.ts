@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { Logger, consoleSink, errorMessage } from '@jobos/shared';
 import { JobOsStore } from '@jobos/database';
 import { registerIpcHandlers, sendEvent, unregisterIpcHandlers } from './ipc.js';
+import { SecretStore } from './services/secrets.js';
 import { JobScorer } from './services/scorer.js';
 import { Scanner } from './services/scanner.js';
 import { ScanScheduler } from './services/scheduler.js';
@@ -91,6 +92,9 @@ function createWindow(): BrowserWindow {
 function bootstrap(): void {
   const databasePath = join(app.getPath('userData'), 'jobos.db');
   store = new JobOsStore({ path: databasePath });
+  const secrets = new SecretStore(app.getPath('userData'), (message) =>
+    logger.warn(message, { scope: 'secrets' }),
+  );
   logger.info('Database ready', { path: databasePath });
 
   // Persist logs locally for the Diagnostics screen. Entries are already
@@ -120,6 +124,7 @@ function bootstrap(): void {
     store,
     logger,
     scorer,
+    credentials: secrets.read(),
     onProgress: (event) => sendEvent(mainWindow, 'scan:progress', event),
   });
 
@@ -139,6 +144,7 @@ function bootstrap(): void {
     scanner: activeScanner,
     scorer,
     scheduler,
+    secrets,
     logger,
     appVersion: APP_VERSION,
     getWindow: () => mainWindow,

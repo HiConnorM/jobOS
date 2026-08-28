@@ -7,6 +7,7 @@ import type {
   RoleFamily,
   RoleFamilyPerformance,
   SalaryBandPerformance,
+  SourcePerformance,
 } from '@jobos/shared';
 import {
   APPLICATION_STATUS_LABELS,
@@ -301,4 +302,113 @@ export class AnalyticsRepository {
 function rate(numerator: number, denominator: number): number {
   if (denominator === 0) return 0;
   return Math.round((numerator / denominator) * 10000) / 10000;
+}
+
+/**
+ * Per-source analytics.
+ *
+ * Kept separate from the candidate-facing analytics because it answers a
+ * different question: not "which of my applications work" but "which of these
+ * boards is worth the request budget".
+ */
+export class SourceAnalyticsRepository {
+  constructor(private readonly db: JobOsDatabase) {}
+
+  performance(): SourcePerformance[] {
+    const rows = this.db.all<{
+      sourceId: number;
+      name: string;
+      provider: string;
+      sourceKind: string;
+      enabled: number;
+      priority: number;
+      lastSuccessAt: string | null;
+      lastError: string | null;
+      fetched: number;
+      canonical: number;
+      unique_jobs: number;
+      highFit: number;
+      applications: number;
+      interviews: number;
+      offers: number;
+      discovered: number;
+    }>(sql`
+      SELECT
+        sc.id AS sourceId,
+        sc.name AS name,
+        sc.provider AS provider,
+        sc.source_kind AS sourceKind,
+        sc.enabled AS enabled,
+        sc.priority AS priority,
+        sc.last_success_at AS lastSuccessAt,
+        sc.last_error AS lastError,
+        COUNT(DISTINCT o.job_id) AS fetched,
+        COUNT(DISTINCT CASE WHEN o.is_canonical = 1 THEN o.job_id END) AS canonical,
+        -- A job only this source reported.
+        COUNT(DISTINCT CASE
+          WHEN (SELECT COUNT(*) FROM job_source_occurrences x WHERE x.job_id = o.job_id) = 1
+          THEN o.job_id END) AS unique_jobs,
+        COUNT(DISTINCT CASE WHEN m.score >= 80 THEN o.job_id END) AS highFit,
+        COUNT(DISTINCT CASE WHEN a.applied_at IS NOT NULL THEN a.id END) AS applications,
+        COUNT(DISTINCT CASE WHEN ev.to_status IN ${INTERVIEW_STATUSES} THEN a.id END) AS interviews,
+        COUNT(DISTINCT CASE WHEN ev.to_status = 'offer' THEN a.id END) AS offers,
+        (SELECT COUNT(*) FROM jobs dj WHERE dj.discovered_via_source_id = sc.id) AS discovered
+      FROM source_configs sc
+      LEFT JOIN job_source_occurrences o ON o.source_config_id = sc.id
+      LEFT JOIN jobs j ON j.id = o.job_id
+      LEFT JOIN job_matches m ON m.job_id = o.job_id
+      LEFT JOIN applications a ON a.job_id = o.job_id
+      LEFT JOIN application_events ev ON ev.application_id = a.id
+      GROUP BY sc.id
+      ORDER BY fetched DESC, sc.name ASC
+    `);
+
+    return rows.map((row) => {
+      const duplicates = Math.max(0, row.fetched - row.unique_jobs);
+      return {
+        sourceId: row.sourceId,
+        name: row.name,
+        provider: row.provider as SourcePerformance['provider'],
+        sourceKind: row.sourceKind as SourcePerformance['sourceKind'],
+        enabled: row.enabled === 1,
+        priority: row.priority,
+        fetched: row.fetched,
+        unique: row.unique_jobs,
+        duplicates,
+        duplicateRate: row.fetched === 0 ? 0 : Math.round((duplicates / row.fetched) * 1000) / 1000,
+        canonical: row.canonical,
+        // Jobs it found first but no longer owns — the aggregator-to-ATS handoff.
+        promotedAway: Math.max(0, row.discovered - row.canonical),
+        highFit: row.highFit,
+        applications: row.applications,
+        interviews: row.interviews,
+        offers: row.offers,
+        medianAgeDays: this.medianAgeDays(row.sourceId),
+        lastSuccessAt: row.lastSuccessAt,
+        lastError: row.lastError,
+      };
+    });
+  }
+
+  /**
+   * Median age of the active postings a source carries — its freshness. A mean
+   * would be dragged around by a handful of very old listings, which is exactly
+   * the case that matters when judging a stale board.
+   */
+  private medianAgeDays(sourceId: number): number | null {
+    const row = this.db.get<{ median: number | null }>(sql`
+      WITH ranked AS (
+        SELECT julianday('now') - julianday(j.posted_at) AS age,
+               ROW_NUMBER() OVER (ORDER BY julianday(j.posted_at)) AS rn,
+               COUNT(*) OVER () AS total
+        FROM job_source_occurrences o
+        JOIN jobs j ON j.id = o.job_id
+        WHERE o.source_config_id = ${sourceId} AND j.posted_at IS NOT NULL AND j.is_active = 1
+      )
+      SELECT AVG(age) AS median FROM ranked WHERE rn IN ((total + 1) / 2, (total + 2) / 2)
+    `);
+    return row?.median === null || row?.median === undefined
+      ? null
+      : Math.round(row.median * 10) / 10;
+  }
 }

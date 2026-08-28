@@ -1,4 +1,6 @@
 /** Where a posting came from. New providers are added as adapters are written. */
+import type { OpportunityClass, SourceProvider } from './source.js';
+
 export type AtsProvider =
   'ashby' | 'lever' | 'greenhouse' | 'smartrecruiters' | 'workable' | 'recruitee' | 'custom_json';
 
@@ -53,14 +55,36 @@ export interface ParsedLocation {
 /**
  * The single internal shape every adapter must produce. Everything downstream —
  * dedupe, scoring, the UI — reads this and never a provider-specific payload.
+ *
+ * Employer and source are deliberately separate fields. A Microsoft job found
+ * through Remote OK has `employerName: 'Microsoft'` and `provider: 'remoteok'`;
+ * collapsing those into one "company" is what made aggregate boards
+ * unrepresentable in the original model.
  */
 export interface NormalizedJob {
-  provider: AtsProvider;
+  /** Where this record was fetched from. */
+  provider: SourceProvider;
   /** The provider's own id for this posting. Stable across scans. */
   externalId: string;
-  companyName: string;
-  /** The identifier used to reach this company on the provider (board slug). */
-  companySlug: string;
+  /** Who is actually hiring. Never the aggregator's name. */
+  employerName: string;
+  /** The employer's own domain, when the source states it. */
+  employerDomain?: string | null;
+  /** The employer's own careers page, when the source states it. */
+  employerCareerUrl?: string | null;
+  /** The identifier used to reach this source (board slug or feed URL). */
+  sourceIdentifier: string;
+  /** Provenance quality of this record. See SOURCE_PRIORITY. */
+  priority?: number;
+  /** Salaried, contract, or freelance. Defaults to employment. */
+  opportunityClass?: OpportunityClass;
+  /**
+   * True when this record only points at a posting rather than being one.
+   * A discovery record can exist without ever becoming canonical.
+   */
+  isDiscoveryOnly?: boolean;
+  /** Tags or categories the source published, kept for provenance and filters. */
+  tags?: string[];
   title: string;
   descriptionHtml: string | null;
   descriptionText: string;
@@ -82,10 +106,10 @@ export interface NormalizedJob {
 /** A stored job, as it exists in the local database. */
 export interface JobRecord {
   id: number;
-  provider: AtsProvider;
+  provider: SourceProvider;
   externalId: string;
-  companyId: number;
-  companyName: string;
+  employerId: number;
+  employerName: string;
   title: string;
   normalizedTitle: string;
   descriptionHtml: string | null;

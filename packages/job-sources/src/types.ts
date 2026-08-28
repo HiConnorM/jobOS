@@ -1,8 +1,15 @@
-import type { AtsProvider, CompanySource, MetroArea, NormalizedJob } from '@jobos/shared';
+import type { MetroArea, NormalizedJob, SourceConfig, SourceProvider } from '@jobos/shared';
 import type { HttpClient } from './http.js';
+
+/** Credentials for the optional providers that require a key. */
+export interface SourceCredentials {
+  usajobs?: { apiKey: string; email: string };
+}
 
 export interface FetchContext {
   http: HttpClient;
+  /** Supplied only for sources the user has configured a key for. */
+  credentials?: SourceCredentials;
   /** Configured metros, so adapters can resolve locations while normalising. */
   metros: MetroArea[];
   signal?: AbortSignal;
@@ -19,14 +26,14 @@ export interface FetchContext {
  * testable against a stored fixture with no network access.
  */
 export interface JobSourceAdapter {
-  id: AtsProvider;
+  id: SourceProvider;
   label: string;
-  /** Human-readable hint shown in the Add Company form. */
+  /** Human-readable hint shown in the Add Source form. */
   identifierHint: string;
-  canHandle(source: Pick<CompanySource, 'provider'>): boolean;
+  canHandle(source: Pick<SourceConfig, 'provider'>): boolean;
   /** The URL this adapter would call — surfaced in diagnostics. */
   endpointFor(identifier: string): string;
-  fetchJobs(source: CompanySource, context: FetchContext): Promise<NormalizedJob[]>;
+  fetchJobs(source: SourceConfig, context: FetchContext): Promise<NormalizedJob[]>;
 }
 
 export type RawRecord = Record<string, unknown>;

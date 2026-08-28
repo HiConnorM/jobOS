@@ -1,15 +1,15 @@
 import type {
-  CompanySource,
   Logger,
   MetroArea,
   NormalizedJob,
   ScanProgressEvent,
   ScanRunSummary,
   ScanSourceResult,
+  SourceConfig,
 } from '@jobos/shared';
 import { AppError, errorMessage } from '@jobos/shared';
 import type { JobOsStore } from '@jobos/database';
-import { HttpClient, findAdapter, type Clock } from '@jobos/job-sources';
+import { HttpClient, findAdapter, type Clock, type SourceCredentials } from '@jobos/job-sources';
 import type { JobScorer } from './scorer.js';
 
 export interface ScannerOptions {
@@ -21,6 +21,8 @@ export interface ScannerOptions {
   fetchImpl?: typeof fetch;
   /** Injected in tests so retry backoff does not actually sleep. */
   clock?: Clock;
+  /** Keys for optional providers such as USAJOBS. */
+  credentials?: SourceCredentials;
 }
 
 /**
@@ -38,6 +40,7 @@ export class Scanner {
   private readonly onProgress: ScannerOptions['onProgress'];
   private readonly fetchImpl: typeof fetch | undefined;
   private readonly clock: Clock | undefined;
+  private credentials: SourceCredentials | undefined;
 
   private controller: AbortController | null = null;
   private currentRunId: number | null = null;
@@ -50,6 +53,12 @@ export class Scanner {
     this.onProgress = options.onProgress;
     this.fetchImpl = options.fetchImpl;
     this.clock = options.clock;
+    this.credentials = options.credentials;
+  }
+
+  /** Update provider credentials without rebuilding the scanner. */
+  setCredentials(credentials: SourceCredentials | undefined): void {
+    this.credentials = credentials;
   }
 
   get isRunning(): boolean {
@@ -67,7 +76,7 @@ export class Scanner {
     return true;
   }
 
-  async run(options: { companyIds?: number[] } = {}): Promise<ScanRunSummary> {
+  async run(options: { sourceIds?: number[] } = {}): Promise<ScanRunSummary> {
     if (this.controller) {
       throw new AppError('CONFLICT', 'A scan is already running');
     }
@@ -75,15 +84,25 @@ export class Scanner {
     const settings = this.store.settings.getAll();
     const metros = settings.metroAreas;
 
-    const allSources = this.store.companies.listEnabled();
-    const sources = options.companyIds?.length
-      ? allSources.filter((s) => options.companyIds!.includes(s.id))
+    const allSources = this.store.sources.listEnabled();
+    const requested = options.sourceIds?.length
+      ? allSources.filter((s) => options.sourceIds!.includes(s.id))
       : allSources;
+
+    // Discovery sources have nothing to fetch, and a keyed provider without a
+    // key would fail every scan — both are skipped rather than reported as
+    // errors the user cannot act on. An explicit single-source scan overrides
+    // the interval floor, since the user asked for it directly.
+    const sources = requested.filter((source) => {
+      if (source.sourceKind === 'discovery') return false;
+      if (source.requiresApiKey && !this.credentials?.usajobs?.apiKey) return false;
+      return options.sourceIds?.length ? true : this.store.sources.isDueForScan(source);
+    });
 
     if (sources.length === 0) {
       throw new AppError(
         'VALIDATION',
-        'No enabled company sources to scan. Add some on the Companies screen.',
+        'No sources are due for a scan right now. Add or enable one on the Sources screen.',
       );
     }
 
@@ -104,7 +123,8 @@ export class Scanner {
     let jobsFetched = 0;
     let jobsAdded = 0;
     let jobsUpdated = 0;
-    const scannedCompanyIds: number[] = [];
+    let jobsPromoted = 0;
+    const scannedSourceIds: number[] = [];
     let cancelled = false;
 
     this.emitProgress({
@@ -144,13 +164,14 @@ export class Scanner {
       results.push(result);
 
       if (result.ok) {
-        scannedCompanyIds.push(source.id);
+        scannedSourceIds.push(source.id);
         jobsFetched += result.fetched;
         jobsAdded += result.added;
         jobsUpdated += result.updated;
+        jobsPromoted += result.promotions;
       }
 
-      this.store.companies.recordScanResult(source.id, {
+      this.store.sources.recordScanResult(source.id, {
         ok: result.ok,
         jobCount: result.fetched,
         error: result.error,
@@ -169,7 +190,7 @@ export class Scanner {
       jobsUpdated,
       errors: results.filter((r) => !r.ok).length,
     });
-    const jobsClosed = cancelled ? 0 : this.store.jobs.closeMissing(scannedCompanyIds, startedAt);
+    const jobsClosed = cancelled ? 0 : this.store.jobs.closeMissing(scannedSourceIds, startedAt);
 
     this.emitProgress({
       runId,
@@ -197,6 +218,7 @@ export class Scanner {
       jobsAdded,
       jobsUpdated,
       jobsClosed,
+      jobsPromoted,
       durationMs,
       results,
     });
@@ -208,6 +230,7 @@ export class Scanner {
       jobsAdded,
       jobsUpdated,
       jobsClosed,
+      jobsPromoted,
       scored,
       failed: summary.sourcesFailed,
     });
@@ -235,19 +258,20 @@ export class Scanner {
    * a recorded result so the caller can carry on to the next source.
    */
   private async scanSource(
-    source: CompanySource,
+    source: SourceConfig,
     context: { http: HttpClient; metros: MetroArea[]; signal: AbortSignal },
   ): Promise<ScanSourceResult> {
     const startedMs = Date.now();
     const base: ScanSourceResult = {
-      companyId: source.id,
-      companyName: source.name,
+      sourceId: source.id,
+      sourceName: source.name,
       provider: source.provider,
       ok: false,
       fetched: 0,
       added: 0,
       updated: 0,
       duplicates: 0,
+      promotions: 0,
       error: null,
       durationMs: 0,
     };
@@ -267,6 +291,7 @@ export class Scanner {
         http: context.http,
         metros: context.metros,
         signal: context.signal,
+        ...(this.credentials ? { credentials: this.credentials } : {}),
       });
     } catch (err) {
       const message = errorMessage(err);
@@ -281,6 +306,7 @@ export class Scanner {
     let added = 0;
     let updated = 0;
     let duplicates = 0;
+    let promotions = 0;
     let persistErrors = 0;
 
     for (const job of jobs) {
@@ -288,10 +314,29 @@ export class Scanner {
         const metroIds = [
           ...new Set(job.locations.map((l) => l.metroId).filter((id): id is string => id !== null)),
         ];
-        const outcome = this.store.jobs.upsert(job, { companyId: source.id, metroIds });
+
+        // The employer comes from the posting, not from the source. For an
+        // aggregate board this is the whole point: a Microsoft job found on
+        // Remote OK belongs to Microsoft.
+        const employer = this.store.employers.resolve({
+          name: job.employerName,
+          domain: job.employerDomain ?? null,
+          careerPageUrl: job.employerCareerUrl ?? null,
+        });
+
+        const outcome = this.store.jobs.upsert(job, {
+          employerId: employer.id,
+          sourceConfigId: source.id,
+          sourcePriority: job.priority ?? source.priority,
+          metroIds,
+        });
+
         if (outcome.outcome === 'added') added++;
         else if (outcome.outcome === 'updated') updated++;
-        else duplicates++;
+        else if (outcome.outcome === 'promoted') {
+          promotions++;
+          updated++;
+        } else duplicates++;
       } catch (err) {
         // One malformed posting must not discard the rest of the board.
         persistErrors++;
@@ -320,6 +365,7 @@ export class Scanner {
       added,
       updated,
       duplicates,
+      promotions,
       error: persistErrors > 0 ? `${persistErrors} posting(s) could not be stored` : null,
       durationMs: Date.now() - startedMs,
     };
@@ -338,7 +384,7 @@ export class Scanner {
   }> {
     const startedMs = Date.now();
     const settings = this.store.settings.getAll();
-    const adapter = findAdapter({ provider: provider as CompanySource['provider'] });
+    const adapter = findAdapter({ provider: provider as SourceConfig['provider'] });
 
     if (!adapter) {
       return {
@@ -362,20 +408,31 @@ export class Scanner {
         {
           id: -1,
           name: identifier,
-          provider: provider as CompanySource['provider'],
+          provider: provider as SourceConfig['provider'],
+          sourceKind: 'aggregate_api',
           identifier,
-          markets: [],
-          industry: null,
-          careerPageUrl: null,
+          employerId: null,
           enabled: true,
+          priority: 70,
+          scanInterval: null,
+          minScanIntervalMinutes: null,
+          attribution: null,
+          markets: [],
+          config: {},
+          requiresApiKey: false,
+          notes: null,
           lastScanAt: null,
           lastSuccessAt: null,
           lastError: null,
           lastJobCount: null,
-          notes: null,
           createdAt: new Date().toISOString(),
         },
-        { http, metros: settings.metroAreas, immediate: true },
+        {
+          http,
+          metros: settings.metroAreas,
+          immediate: true,
+          ...(this.credentials ? { credentials: this.credentials } : {}),
+        },
       );
       return {
         ok: true,

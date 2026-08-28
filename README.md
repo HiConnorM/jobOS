@@ -15,10 +15,13 @@ pnpm dev
 ## What it does
 
 - **Discovers** jobs from employers' own public job boards — Ashby, Lever,
-  Greenhouse, SmartRecruiters, Workable, Recruitee, or any JSON feed. 102
-  verified companies ship in the starter registry.
-- **Deduplicates** the same role posted to several boards onto one record, while
-  keeping every source visible.
+  Greenhouse, SmartRecruiters, Workable, Recruitee, any JSON feed, or any career
+  page publishing schema.org markup — plus board-wide sources whose terms permit
+  it: Remote OK, We Work Remotely, Remotive, Jobicy, and USAJOBS.
+- **Deduplicates** the same role posted to several boards onto one record, and
+  shows it under the **best** source it has: when the employer's own posting
+  turns up, that becomes the one you apply through, while the board that found it
+  first stays credited.
 - **Scores** each posting 0–100 against your resume across ten weighted
   dimensions, and **explains every score** — strengths, partial matches, and
   risks, each traceable to a sentence in the posting.

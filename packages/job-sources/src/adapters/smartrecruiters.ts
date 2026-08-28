@@ -1,5 +1,5 @@
-import type { CompanySource, NormalizedJob } from '@jobos/shared';
-import { AppError } from '@jobos/shared';
+import type { SourceConfig, NormalizedJob } from '@jobos/shared';
+import { AppError, SOURCE_PRIORITY } from '@jobos/shared';
 import type { FetchContext, JobSourceAdapter, RawRecord } from '../types.js';
 import { asArray, asBoolean, asNumber, asRecord, asString } from '../types.js';
 import { joinLocations, normalizeJob } from '../normalize.js';
@@ -30,7 +30,7 @@ export const smartRecruitersAdapter: JobSourceAdapter = {
   endpointFor: (identifier) =>
     `${BASE}/${encodeURIComponent(identifier)}/postings?limit=${PAGE_SIZE}`,
 
-  async fetchJobs(source: CompanySource, context: FetchContext): Promise<NormalizedJob[]> {
+  async fetchJobs(source: SourceConfig, context: FetchContext): Promise<NormalizedJob[]> {
     const summaries = await fetchAllSummaries(source, context);
 
     const jobs: NormalizedJob[] = [];
@@ -67,8 +67,9 @@ export const smartRecruitersAdapter: JobSourceAdapter = {
         normalizeJob({
           provider: 'smartrecruiters',
           externalId: id,
-          companyName: asString(asRecord(summary.company)?.name) ?? source.name,
-          companySlug: source.identifier,
+          employerName: asString(asRecord(summary.company)?.name) ?? source.name,
+          sourceIdentifier: source.identifier,
+          priority: SOURCE_PRIORITY.EMPLOYER_ATS,
           title,
           descriptionHtml: buildDescription(detail),
           locationRaw,
@@ -91,7 +92,7 @@ export const smartRecruitersAdapter: JobSourceAdapter = {
 };
 
 async function fetchAllSummaries(
-  source: CompanySource,
+  source: SourceConfig,
   context: FetchContext,
 ): Promise<RawRecord[]> {
   const summaries: RawRecord[] = [];
@@ -120,7 +121,7 @@ async function fetchAllSummaries(
 }
 
 async function fetchDetail(
-  source: CompanySource,
+  source: SourceConfig,
   postingId: string,
   context: FetchContext,
 ): Promise<RawRecord | null> {

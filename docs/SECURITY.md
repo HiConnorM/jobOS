@@ -80,11 +80,58 @@ Diagnostics screen, and transmitted nowhere.
 ## Credentials
 
 JobOS stores no passwords for job sites and implements no credential manager.
-Nothing in the product requires signing in anywhere.
+Nothing in the product requires signing in anywhere, and no account login is ever
+automated.
+
+One optional API key exists: USAJOBS, which is free and grants read-only access
+to a public federal job feed. It is handled properly regardless, because "it's
+only a job board key" is how credentials end up in git:
+
+- written through Electron's `safeStorage`, so the ciphertext lives in the OS
+  keychain (Keychain / DPAPI / libsecret);
+- where the OS offers no keyring, stored in a `0600` file in the app's own data
+  directory, and the Settings screen **says so plainly** rather than implying a
+  protection that did not happen;
+- never returned across IPC — the renderer learns only whether a key is
+  configured, so a compromised renderer has nothing to read;
+- excluded from the JSON export and from every log.
 
 If browser automation is added later (Phase 5), it will drive a user-controlled
 browser session rather than storing credentials. The default will remain
 **fill and recommend → human review → human submit**, never blind submission.
+
+## Reading third-party feeds safely
+
+Every job feed is untrusted input from a third party, and is treated as such:
+
+- **No XML library.** `feeds/xml.ts` is a minimal reader that does not support
+  DTDs, entity declarations, or external entities. A parser that cannot resolve
+  entities cannot be tricked into reading `file:///etc/passwd`, which is the
+  classic XXE attack; both an external-entity DOCTYPE and a billion-laughs
+  expansion are covered by tests.
+- **CDATA is lifted out before tokenising** and restored verbatim, delimited by
+  NUL — a character that cannot legally appear in an XML document, so a feed
+  cannot forge a placeholder.
+- **A canonical link is validated before use.** `javascript:` and `file:` URLs
+  are rejected outright; that value is attacker-controlled text on a page JobOS
+  did not write.
+- **A URL is never invented.** When resolution finds no trustworthy signal, the
+  original URL is kept and labelled low-confidence, rather than constructing a
+  guess at where the employer's application form "probably" is.
+- **Publisher limits are enforced in the source config**, not left to the scan
+  schedule, so a manual scan cannot breach a stated rate limit either.
+
+## Sources JobOS will not read
+
+These are product constraints, enforced by there being no code to do otherwise:
+
+- LinkedIn is never scraped. No automated login, search, Easy Apply, messaging,
+  or connection requests, and no browser extension extracting LinkedIn data.
+- Indeed HTML is never scraped.
+- No private or authenticated frontend API is reverse-engineered.
+- Boards whose `robots.txt` or terms exclude automated collection are configured
+  as **discovery** sources, which are never fetched during a scan at all. The
+  finding for each is recorded in [JOB_SOURCES.md](JOB_SOURCES.md).
 
 ## The honesty constraint
 

@@ -11,10 +11,10 @@ import { shortHash } from './util/hash.js';
  * while the opening paragraphs are what actually identify it.
  */
 export function contentHash(
-  job: Pick<NormalizedJob, 'title' | 'companyName' | 'descriptionText'>,
+  job: Pick<NormalizedJob, 'title' | 'employerName' | 'descriptionText'>,
 ): string {
   const body = normalizeText(job.descriptionText).slice(0, 2000);
-  return shortHash(`${normalizeText(job.companyName)}::${normalizeTitle(job.title)}::${body}`, 24);
+  return shortHash(`${normalizeText(job.employerName)}::${normalizeTitle(job.title)}::${body}`, 24);
 }
 
 /**
@@ -26,9 +26,9 @@ export function contentHash(
  * wrongly merge the same title in different cities.
  */
 export function dedupeKey(
-  job: Pick<NormalizedJob, 'companyName' | 'title' | 'locations' | 'remoteType'>,
+  job: Pick<NormalizedJob, 'employerName' | 'title' | 'locations' | 'remoteType'>,
 ): string {
-  const company = normalizeText(job.companyName);
+  const company = normalizeText(job.employerName);
   const title = normalizeTitle(job.title);
   const location = coarseLocation(job);
   return shortHash(`${company}::${title}::${location}`, 24);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import type { CompanySource } from '@jobos/shared';
+import type { SourceConfig } from '@jobos/shared';
 import { DEFAULT_METRO_AREAS } from '@jobos/shared';
 import { ashbyAdapter } from './ashby.js';
 import { leverAdapter } from './lever.js';
@@ -50,20 +50,26 @@ function contextWith(responses: Record<string, unknown>, calls: string[] = []): 
   };
 }
 
-const source = (overrides: Partial<CompanySource> = {}): CompanySource => ({
+const source = (overrides: Partial<SourceConfig> = {}): SourceConfig => ({
   id: 1,
   name: 'Example Corp',
   provider: 'ashby',
+  sourceKind: 'employer_ats',
   identifier: 'example',
-  markets: [],
-  industry: null,
-  careerPageUrl: null,
+  employerId: 1,
   enabled: true,
+  priority: 100,
+  scanInterval: null,
+  minScanIntervalMinutes: null,
+  attribution: null,
+  markets: [],
+  config: {},
+  requiresApiKey: false,
+  notes: null,
   lastScanAt: null,
   lastSuccessAt: null,
   lastError: null,
   lastJobCount: null,
-  notes: null,
   createdAt: '2026-01-01T00:00:00.000Z',
   ...overrides,
 });
@@ -211,7 +217,7 @@ describe('greenhouseAdapter', () => {
 
   it('uses the company name from the payload', async () => {
     const jobs = await greenhouseAdapter.fetchJobs(source({ provider: 'greenhouse' }), context);
-    expect(jobs[0]!.companyName).toBe('Stripe');
+    expect(jobs[0]!.employerName).toBe('Stripe');
   });
 
   it('parses a multi-location string into several locations', async () => {

@@ -45,7 +45,9 @@ export interface JobFilter {
   excludeDegreeRequired?: boolean;
   excludeClearanceRequired?: boolean;
   statuses?: string[];
-  companyIds?: number[];
+  employerIds?: number[];
+  sourceConfigIds?: number[];
+  opportunityClasses?: string[];
   search?: string;
   includeInactive?: boolean;
   hiddenOnly?: boolean;

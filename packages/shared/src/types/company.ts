@@ -1,44 +1,15 @@
-import type { AtsProvider } from './job.js';
-
-export interface CompanySource {
-  id: number;
-  name: string;
-  provider: AtsProvider;
-  /** Board slug, or a full URL for `custom_json`. */
-  identifier: string;
-  markets: string[];
-  industry: string | null;
-  careerPageUrl: string | null;
-  enabled: boolean;
-  lastScanAt: string | null;
-  lastSuccessAt: string | null;
-  lastError: string | null;
-  lastJobCount: number | null;
-  notes: string | null;
-  createdAt: string;
-}
-
-/** Shape accepted by the JSON/CSV company-registry importer. */
-export interface CompanySourceInput {
-  name: string;
-  provider: AtsProvider;
-  identifier: string;
-  markets?: string[];
-  industry?: string | null;
-  careerPageUrl?: string | null;
-  enabled?: boolean;
-  notes?: string | null;
-}
-
+/** Per-source outcome of one scan run. */
 export interface ScanSourceResult {
-  companyId: number;
-  companyName: string;
-  provider: AtsProvider;
+  sourceId: number;
+  sourceName: string;
+  provider: string;
   ok: boolean;
   fetched: number;
   added: number;
   updated: number;
   duplicates: number;
+  /** Jobs where this source took over the canonical record from a weaker one. */
+  promotions: number;
   error: string | null;
   durationMs: number;
 }
@@ -55,6 +26,8 @@ export interface ScanRunSummary {
   jobsAdded: number;
   jobsUpdated: number;
   jobsClosed: number;
+  /** Total canonical promotions across the run. */
+  jobsPromoted: number;
   durationMs: number | null;
   results: ScanSourceResult[];
 }

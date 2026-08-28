@@ -1,5 +1,5 @@
-import type { CompanySource, NormalizedJob } from '@jobos/shared';
-import { AppError } from '@jobos/shared';
+import type { SourceConfig, NormalizedJob } from '@jobos/shared';
+import { AppError, SOURCE_PRIORITY } from '@jobos/shared';
 import type { FetchContext, JobSourceAdapter } from '../types.js';
 import { asArray, asRecord, asString } from '../types.js';
 import { joinLocations, normalizeJob } from '../normalize.js';
@@ -18,7 +18,7 @@ export const recruiteeAdapter: JobSourceAdapter = {
   endpointFor: (identifier) =>
     `https://${encodeURIComponent(identifier)}.recruitee.com/api/offers/`,
 
-  async fetchJobs(source: CompanySource, context: FetchContext): Promise<NormalizedJob[]> {
+  async fetchJobs(source: SourceConfig, context: FetchContext): Promise<NormalizedJob[]> {
     const url = recruiteeAdapter.endpointFor(source.identifier);
     const payload = await context.http.fetchJson<unknown>(url, {
       ...(context.signal ? { signal: context.signal } : {}),
@@ -52,8 +52,9 @@ export const recruiteeAdapter: JobSourceAdapter = {
         normalizeJob({
           provider: 'recruitee',
           externalId: id,
-          companyName: asString(job.company_name) ?? source.name,
-          companySlug: source.identifier,
+          employerName: asString(job.company_name) ?? source.name,
+          sourceIdentifier: source.identifier,
+          priority: SOURCE_PRIORITY.EMPLOYER_ATS,
           title,
           descriptionHtml: descriptionHtml || null,
           locationRaw: joinLocations([

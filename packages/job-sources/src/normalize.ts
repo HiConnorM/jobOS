@@ -2,17 +2,32 @@ import type {
   EmploymentType,
   MetroArea,
   NormalizedJob,
+  OpportunityClass,
   ParsedLocation,
   SalaryInfo,
 } from '@jobos/shared';
-import { htmlToText, sanitizeDescriptionHtml } from '@jobos/shared';
+import {
+  employerDomainFromUrl,
+  htmlToText,
+  sanitizeDescriptionHtml,
+  SOURCE_PRIORITY,
+} from '@jobos/shared';
 import { classifyRemoteType, parseLocations, parseSalaryFromText } from '@jobos/matching';
 
 export interface NormalizeInput {
   provider: NormalizedJob['provider'];
   externalId: string;
-  companyName: string;
-  companySlug: string;
+  /** Who is hiring — never the aggregator's name. */
+  employerName: string;
+  employerDomain?: string | null;
+  employerCareerUrl?: string | null;
+  /** The identifier of the source this came from. */
+  sourceIdentifier: string;
+  /** Provenance quality; defaults to the aggregate-board level. */
+  priority?: number;
+  opportunityClass?: OpportunityClass;
+  isDiscoveryOnly?: boolean;
+  tags?: string[];
   title: string;
   descriptionHtml: string | null;
   descriptionPlain?: string | null;
@@ -64,8 +79,14 @@ export function normalizeJob(input: NormalizeInput): NormalizedJob {
   return {
     provider: input.provider,
     externalId: input.externalId,
-    companyName: input.companyName.trim(),
-    companySlug: input.companySlug,
+    employerName: input.employerName.trim(),
+    employerDomain: input.employerDomain ?? employerDomainFromUrl(input.employerCareerUrl),
+    employerCareerUrl: input.employerCareerUrl ?? null,
+    sourceIdentifier: input.sourceIdentifier,
+    priority: input.priority ?? SOURCE_PRIORITY.AGGREGATE_BOARD,
+    opportunityClass: input.opportunityClass ?? 'employment',
+    isDiscoveryOnly: input.isDiscoveryOnly ?? false,
+    tags: [...new Set((input.tags ?? []).map((t) => t.trim()).filter(Boolean))].slice(0, 25),
     title: cleanTitle(input.title),
     descriptionHtml,
     descriptionText,

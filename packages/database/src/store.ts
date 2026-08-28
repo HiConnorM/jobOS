@@ -1,10 +1,10 @@
 import type BetterSqlite3 from 'better-sqlite3';
 import type { JobOsDatabase, OpenedDatabase } from './client.js';
 import { openDatabase, type OpenDatabaseOptions } from './client.js';
-import { AnalyticsRepository } from './repositories/analytics.js';
+import { AnalyticsRepository, SourceAnalyticsRepository } from './repositories/analytics.js';
 import { ApplicationRepository, FeedbackRepository } from './repositories/applications.js';
 import { CandidateRepository, ResumeRepository } from './repositories/candidate.js';
-import { CompanyRepository } from './repositories/companies.js';
+import { EmployerRepository, SourceConfigRepository } from './repositories/sources.js';
 import { JobRepository } from './repositories/jobs.js';
 import { MatchRepository } from './repositories/matches.js';
 import {
@@ -26,7 +26,8 @@ export class JobOsStore {
   readonly db: JobOsDatabase;
   readonly path: string;
   readonly settings: SettingsRepository;
-  readonly companies: CompanyRepository;
+  readonly employers: EmployerRepository;
+  readonly sources: SourceConfigRepository;
   readonly jobs: JobRepository;
   readonly matches: MatchRepository;
   readonly applications: ApplicationRepository;
@@ -38,6 +39,7 @@ export class JobOsStore {
   readonly scans: ScanRepository;
   readonly logs: LogRepository;
   readonly analytics: AnalyticsRepository;
+  readonly sourceAnalytics: SourceAnalyticsRepository;
 
   private readonly opened: OpenedDatabase;
 
@@ -46,7 +48,8 @@ export class JobOsStore {
     this.db = this.opened.db;
     this.path = this.opened.path;
     this.settings = new SettingsRepository(this.db);
-    this.companies = new CompanyRepository(this.db);
+    this.employers = new EmployerRepository(this.db);
+    this.sources = new SourceConfigRepository(this.db, this.employers);
     this.jobs = new JobRepository(this.db);
     this.matches = new MatchRepository(this.db);
     this.applications = new ApplicationRepository(this.db);
@@ -58,6 +61,7 @@ export class JobOsStore {
     this.scans = new ScanRepository(this.db);
     this.logs = new LogRepository(this.db);
     this.analytics = new AnalyticsRepository(this.db);
+    this.sourceAnalytics = new SourceAnalyticsRepository(this.db);
   }
 
   get raw(): BetterSqlite3.Database {

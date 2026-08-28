@@ -1,0 +1,76 @@
+{
+ "apiVersion": "2.2.16",
+ "friendlyNotice": "Thanks for using Jobicy API! Please ensure Jobicy is clearly credited with a direct link to the source, and all application buttons redirect to the original job URL provided in this feed. That’s all! You might be building something amazing, we wish you the best of luck!",
+ "jobCount": 3,
+ "jobs": [
+  {
+   "id": 147580,
+   "url": "https://jobicy.com/jobs/147580-staff-engineer-builder-enablement",
+   "jobSlug": "147580-staff-engineer-builder-enablement",
+   "jobTitle": "Staff Engineer, Builder Enablement",
+   "companyName": "NBCUniversal",
+   "companyLogo": "https://jobicy.com/data/server-nyc0409/galaxy/mercury/2025/06/836510d4-221-2.jpg",
+   "jobIndustry": [
+    "Software Engineering"
+   ],
+   "jobType": [
+    "Full-Time"
+   ],
+   "jobGeo": "USA",
+   "jobLevel": "Senior",
+   "jobExcerpt": "Company DescriptionNBCUniversal is one of the world's leading media and entertainment companies. We create world-class content, which we distribute across our portfolio of film, television, and stream",
+   "jobDescription": "<h2>Company Description</h2><p>NBCUniversal is one of the world's leading media and entertainment companies. We create world-class content, which we distribute across our portfolio of film, television, and streaming, and bring to life through our global theme park destinations, consumer products, and experiences. We own and operate leading entertainment and news brands, including NBC, NBC News, NBC Sports, Telemundo, NBC Local Stations, Bravo, and Peacock, our premium ad-supported streaming service. We produce and distribute premier filmed entertainment and programming through our powerhouse film and television studios, including Universal Pictures, DreamWorks Animation, and Focus Features, and the four global television studios under the Universal Studio Group banner, and operate industry-leading theme parks and experiences around the world through Universal Destinations &amp; Experiences, including Universal Orlando Resort, home to Universal Epic Universe, and Universal Studios Hollywood. NBCUniversal is a subsidiary of Comcast Corporation. Visit www.nbcuniversal.com for more information.</p><p>Our impact is rooted in improving the communities where our employees, customers, and ",
+   "pubDate": "2026-08-28T05:11:57+00:00",
+   "salaryMin": 140000,
+   "salaryMax": 165000,
+   "salaryCurrency": "USD",
+   "salaryPeriod": "yearly"
+  },
+  {
+   "id": 151892,
+   "url": "https://jobicy.com/jobs/151892-senior-salesforce-administrator-2",
+   "jobSlug": "151892-senior-salesforce-administrator-2",
+   "jobTitle": "Senior Salesforce Administrator",
+   "companyName": "SmithRx",
+   "companyLogo": "https://jobicy.com/data/server-nyc0409/galaxy/mercury/2025/07/fa1482ea-221.jpeg",
+   "jobIndustry": [
+    "Software Engineering"
+   ],
+   "jobType": [
+    "Full-Time"
+   ],
+   "jobGeo": "USA",
+   "jobLevel": "Senior",
+   "jobExcerpt": "Who We Are: SmithRx is a rapidly growing, venture-backed Health-Tech company. Our mission is to disrupt the expensive and inefficient Pharmacy Benefit Management (PBM) sector by building a next-genera",
+   "jobDescription": "<p><strong>Who We Are:</strong></p>\n<p>SmithRx is a rapidly growing, venture-backed Health-Tech company. Our mission is to disrupt the expensive and inefficient Pharmacy Benefit Management (PBM) sector by building a next-generation drug acquisition platform driven by cutting edge technology, innovative cost saving tools, and best-in-class customer service. With hundreds of thousands of members onboarded since 2016, SmithRx has a solution that is resonating with clients all across the country.</p>\n<p>We pride ourselves for our mission-driven and collaborative culture that inspires our employees to do their best work. We believe that the U.S healthcare system is in need of transformation, and we come to work each day dedicated to making that change a reality. At our core, we are guided by our company values:</p>\n<ul>\n<li><strong>Integrity:</strong> Our purpose guides our actions and gives us confidence in the path ahead. With unwavering honesty and dependability, we embrace the pressure of challenging the old and exemplify ethical leadership to create the new.</li>\n<li><strong>Courage:</strong> We face continuous challenges with grit and resilience. We embrace the discomfort of the u",
+   "pubDate": "2026-08-27T16:47:31+00:00",
+   "salaryMin": 127500,
+   "salaryMax": 180000,
+   "salaryCurrency": "USD",
+   "salaryPeriod": "yearly"
+  },
+  {
+   "id": 151816,
+   "url": "https://jobicy.com/jobs/151816-full-stack-software-engineer",
+   "jobSlug": "151816-full-stack-software-engineer",
+   "jobTitle": "Full Stack Software Engineer",
+   "companyName": "BetterHelp",
+   "companyLogo": "https://jobicy.com/data/server-nyc0409/galaxy/mercury/2025/06/0b48fde8-221.jpeg",
+   "jobIndustry": [
+    "Software Engineering"
+   ],
+   "jobType": [
+    "Full-Time"
+   ],
+   "jobGeo": "USA",
+   "jobLevel": "Any",
+   "jobExcerpt": "Who are we and why should you join us? BetterHelp is on a mission to champion the well-being in all of us and make mental healthcare more accessible to everyone. Founded in 2013, we are now the world’",
+   "jobDescription": "<h3><strong>Who are we and why should you join us?</strong></h3>\n<p>BetterHelp is on a mission to champion the well-being in all of us and make mental healthcare more accessible to everyone. Founded in 2013, we are now the world’s largest online therapy service, providing affordable and convenient therapy across the globe. Our network of over 30,000 licensed therapists has helped millions of people take ownership of their mental health and change their lives forever. And we’re not stopping there – as the unmet need for mental health services continues to grow, BetterHelp is committed to being part of the solution.</p>\n<p>As a Full Stack Software Engineer at BetterHelp, you’ll join a diverse team of licensed clinicians, engineers, product pros, creatives, marketers, and business leaders who share a passion for expanding access to therapy. And as a mental health company, we take employee mental health just as seriously as we do our mission. We invest in our team’s well-being and professional development, because we know that business and individual growth go hand-in-hand. </p>\n<p>At BetterHelp, you’ll carve your own path, make an immediate impact, and be challenged every day – with a",
+   "pubDate": "2026-08-27T10:20:31+00:00",
+   "salaryMin": 110000,
+   "salaryMax": 160000,
+   "salaryCurrency": "USD",
+   "salaryPeriod": "yearly"
+  }
+ ]
+}

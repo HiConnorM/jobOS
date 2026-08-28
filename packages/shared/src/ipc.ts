@@ -9,7 +9,8 @@ import type {
   ResumeRecord,
   ResumeVariant,
 } from './types/candidate.js';
-import type { CompanySource, CompanySourceInput, ScanRunSummary } from './types/company.js';
+import type { ScanRunSummary } from './types/company.js';
+import type { Employer, SourceConfig, SourceConfigInput } from './types/source.js';
 import type {
   ApplicationRecord,
   ApplicationStatus,
@@ -27,6 +28,7 @@ import type {
   MetroOpportunity,
   MissingSkillStat,
   ScanProgressEvent,
+  SourcePerformance,
   SourceTestResult,
 } from './types/views.js';
 
@@ -79,21 +81,41 @@ export interface IpcContract {
   };
   'searchProfiles:delete': { params: { id: number }; result: SearchProfile[] };
 
-  'companies:list': { params: void; result: CompanySource[] };
-  'companies:save': { params: CompanySourceInput & { id?: number }; result: CompanySource[] };
-  'companies:delete': { params: { id: number }; result: CompanySource[] };
-  'companies:setEnabled': { params: { id: number; enabled: boolean }; result: CompanySource[] };
-  'companies:test': { params: { provider: string; identifier: string }; result: SourceTestResult };
-  'companies:scanOne': { params: { id: number }; result: ScanRunSummary };
-  'companies:import': {
-    params: { entries: CompanySourceInput[] };
+  'sources:list': { params: void; result: SourceConfig[] };
+  'sources:save': { params: SourceConfigInput & { id?: number }; result: SourceConfig[] };
+  'sources:delete': { params: { id: number }; result: SourceConfig[] };
+  'sources:setEnabled': { params: { id: number; enabled: boolean }; result: SourceConfig[] };
+  'sources:test': { params: { provider: string; identifier: string }; result: SourceTestResult };
+  'sources:scanOne': { params: { id: number }; result: ScanRunSummary };
+  'sources:import': {
+    params: { entries: SourceConfigInput[] };
     result: { added: number; skipped: number; errors: string[] };
   };
-  'companies:importFile': {
+  'sources:importFile': {
     params: void;
     result: { added: number; skipped: number; errors: string[] } | null;
   };
-  'companies:export': { params: void; result: { path: string } | null };
+  'sources:export': { params: void; result: { path: string } | null };
+  'sources:providers': {
+    params: void;
+    result: { id: string; label: string; identifierHint: string; sourceKind: string }[];
+  };
+  'sources:parseUrl': {
+    params: { url: string };
+    result: { provider: string; identifier: string; sourceKind: string } | null;
+  };
+  'sources:openDiscovery': { params: { id: string; query?: string }; result: boolean };
+  'sources:resolveUrl': { params: { url: string }; result: CanonicalResolutionResult };
+  'sources:importJobUrl': {
+    params: { url: string; sourceProvider?: string };
+    result: { jobId: number; resolved: boolean; note: string };
+  };
+  'sources:importStructured': {
+    params: { payload: string };
+    result: { added: number; skipped: number; errors: string[] };
+  };
+  'employers:list': { params: void; result: Employer[] };
+  'analytics:sources': { params: void; result: SourcePerformance[] };
 
   'jobs:query': { params: JobQuery; result: JobQueryResult };
   'jobs:facets': { params: { filter: JobQuery['filter'] }; result: JobFacets };
@@ -140,7 +162,7 @@ export interface IpcContract {
   };
   'applications:addNote': { params: { jobId: number; note: string }; result: ApplicationRecord };
 
-  'scan:run': { params: { companyIds?: number[] } | void; result: ScanRunSummary };
+  'scan:run': { params: { sourceIds?: number[] } | void; result: ScanRunSummary };
   'scan:cancel': { params: void; result: boolean };
   'scan:status': {
     params: void;
@@ -202,6 +224,38 @@ export interface IpcContract {
     params: void;
     result: { available: boolean; provider: string; model: string | null; error: string | null };
   };
+
+  /**
+   * Optional source credentials. The key itself is never read back across IPC —
+   * only whether one is configured, so a compromised renderer cannot exfiltrate
+   * it.
+   */
+  'credentials:status': { params: void; result: CredentialStatus };
+  'credentials:setUsaJobs': {
+    params: { apiKey: string; email: string } | null;
+    result: CredentialStatus;
+  };
+}
+
+export interface CredentialStatus {
+  usajobsConfigured: boolean;
+  usajobsEmail: string | null;
+  /** False when the OS offers no keychain, so the UI can say so plainly. */
+  encryptionAvailable: boolean;
+  storagePath: string;
+}
+
+/** Result of resolving an aggregator URL to the employer's own posting. */
+export interface CanonicalResolutionResult {
+  url: string;
+  via: string;
+  confidence: 'high' | 'medium' | 'low' | 'none';
+  atsProvider: string | null;
+  atsIdentifier: string | null;
+  employerName: string | null;
+  employerDomain: string | null;
+  resolved: boolean;
+  note: string;
 }
 
 export type IpcChannel = keyof IpcContract;
@@ -231,15 +285,23 @@ export const IPC_CHANNELS = [
   'searchProfiles:list',
   'searchProfiles:save',
   'searchProfiles:delete',
-  'companies:list',
-  'companies:save',
-  'companies:delete',
-  'companies:setEnabled',
-  'companies:test',
-  'companies:scanOne',
-  'companies:import',
-  'companies:importFile',
-  'companies:export',
+  'sources:list',
+  'sources:save',
+  'sources:delete',
+  'sources:setEnabled',
+  'sources:test',
+  'sources:scanOne',
+  'sources:import',
+  'sources:importFile',
+  'sources:export',
+  'sources:providers',
+  'sources:parseUrl',
+  'sources:openDiscovery',
+  'sources:resolveUrl',
+  'sources:importJobUrl',
+  'sources:importStructured',
+  'employers:list',
+  'analytics:sources',
   'jobs:query',
   'jobs:facets',
   'jobs:get',
@@ -269,6 +331,8 @@ export const IPC_CHANNELS = [
   'export:applicationsCsv',
   'export:json',
   'ai:status',
+  'credentials:status',
+  'credentials:setUsaJobs',
 ] as const satisfies readonly IpcChannel[];
 
 /** Main → renderer push events. Also allowlisted in the preload. */

@@ -1,5 +1,5 @@
-import type { CompanySource, NormalizedJob } from '@jobos/shared';
-import { AppError } from '@jobos/shared';
+import type { SourceConfig, NormalizedJob } from '@jobos/shared';
+import { AppError, SOURCE_PRIORITY } from '@jobos/shared';
 import type { FetchContext, JobSourceAdapter } from '../types.js';
 import { asArray, asRecord, asString } from '../types.js';
 import { joinLocations, normalizeJob } from '../normalize.js';
@@ -47,7 +47,7 @@ export const customJsonAdapter: JobSourceAdapter = {
 
   endpointFor: (identifier) => identifier,
 
-  async fetchJobs(source: CompanySource, context: FetchContext): Promise<NormalizedJob[]> {
+  async fetchJobs(source: SourceConfig, context: FetchContext): Promise<NormalizedJob[]> {
     if (!/^https?:\/\//i.test(source.identifier)) {
       throw new AppError('VALIDATION', 'A custom JSON source must be a full http(s) URL');
     }
@@ -74,8 +74,9 @@ export const customJsonAdapter: JobSourceAdapter = {
         normalizeJob({
           provider: 'custom_json',
           externalId: id,
-          companyName: source.name,
-          companySlug: source.identifier,
+          employerName: source.name,
+          sourceIdentifier: source.identifier,
+          priority: SOURCE_PRIORITY.EMPLOYER_ATS,
           title,
           descriptionHtml: pick(entry, DESC_KEYS),
           locationRaw: joinLocations([pick(entry, LOCATION_KEYS)]),

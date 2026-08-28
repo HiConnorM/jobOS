@@ -51,7 +51,12 @@ const runner = new ViteNodeRunner({
 });
 
 const { JobOsStore } = await runner.executeId(resolve(root, 'packages/database/src/index.ts'));
-const { STARTER_COMPANY_REGISTRY } = await runner.executeId(resolve(root, 'packages/job-sources/src/index.ts'));
+const {
+  STARTER_COMPANY_REGISTRY,
+  STARTER_AGGREGATE_SOURCES,
+  STARTER_DISCOVERY_SOURCES,
+} = await runner.executeId(resolve(root, 'packages/job-sources/src/index.ts'));
+const { SOURCE_KIND_LABELS } = await runner.executeId(resolve(root, 'packages/shared/src/index.ts'));
 const { Logger, consoleSink, formatSalaryRange } = await runner.executeId(resolve(root, 'packages/shared/src/index.ts'));
 const { Scanner } = await runner.executeId(resolve(root, 'apps/desktop/electron/main/services/scanner.ts'));
 const { JobScorer } = await runner.executeId(resolve(root, 'apps/desktop/electron/main/services/scorer.ts'));
@@ -82,18 +87,39 @@ try {
   console.log(`  Completed bachelor's: ${CANDIDATE.profile.hasCompletedBachelors}`);
   console.log(`  Security clearance:   ${CANDIDATE.profile.hasSecurityClearance}`);
 
-  // A spread across providers, so all three adapters are exercised live.
+  // A spread across employer ATS boards, so all three ATS adapters run live.
   const selection = [];
   for (const provider of ['ashby', 'greenhouse', 'lever']) {
     selection.push(
-      ...STARTER_COMPANY_REGISTRY.filter((c) => c.provider === provider).slice(0, Math.ceil(companyCount / 3)),
+      ...STARTER_COMPANY_REGISTRY.filter((c) => c.provider === provider).slice(
+        0,
+        Math.ceil(companyCount / 3),
+      ),
     );
   }
-  store.companies.importMany(selection);
-  console.log(`\nCompanies enabled: ${store.companies.countEnabled()}`);
-  for (const company of store.companies.listEnabled()) {
-    console.log(`  ${company.provider.padEnd(11)} ${company.name}`);
+
+  // Plus every aggregator and feed source that needs no API key. These are the
+  // point of this phase: one Remote OK entry stands for hundreds of employers.
+  const aggregators = STARTER_AGGREGATE_SOURCES.filter(
+    (c) => c.requiresApiKey !== true && c.enabled !== false,
+  );
+  selection.push(...aggregators);
+
+  // And the discovery entries, which must appear but never be fetched.
+  selection.push(...STARTER_DISCOVERY_SOURCES);
+
+  store.sources.importMany(selection);
+
+  const enabled = store.sources.listEnabled();
+  console.log(`\nSources enabled: ${enabled.length}`);
+  for (const source of enabled) {
+    console.log(
+      `  ${String(source.priority).padStart(3)}  ${source.provider.padEnd(15)} ` +
+        `${SOURCE_KIND_LABELS[source.sourceKind].padEnd(15)} ${source.name}`,
+    );
   }
+  const discovery = store.sources.listByKind('discovery');
+  console.log(`  (+ ${discovery.length} discovery sources, never fetched)`);
 
   heading('LIVE SCAN');
   const scorer = new JobScorer({ store, logger });
@@ -116,16 +142,103 @@ try {
   console.log(`  fetched   ${summary.jobsFetched}`);
   console.log(`  added     ${summary.jobsAdded}`);
   console.log(`  updated   ${summary.jobsUpdated}`);
+  console.log(`  promoted  ${summary.jobsPromoted ?? 0}`);
   console.log(`  succeeded ${summary.sourcesSucceeded}/${summary.sourcesTotal} sources`);
   if (summary.sourcesFailed > 0) {
     console.log(`  failed    ${summary.sourcesFailed}`);
     for (const result of summary.results.filter((r) => !r.ok)) {
-      console.log(`    ✕ ${result.companyName}: ${result.error}`);
+      console.log(`    ✕ ${result.sourceName}: ${result.error}`);
     }
   }
 
   const duplicates = summary.results.reduce((sum, r) => sum + r.duplicates, 0);
   console.log(`  deduplicated ${duplicates} postings onto existing records`);
+
+  heading('PER-SOURCE RESULTS');
+  console.log(
+    `  ${'source'.padEnd(34)} ${'fetched'.padStart(7)} ${'added'.padStart(6)} ` +
+      `${'dupes'.padStart(6)} ${'promo'.padStart(6)}`,
+  );
+  for (const result of [...summary.results].sort((a, b) => b.fetched - a.fetched)) {
+    console.log(
+      `  ${result.sourceName.slice(0, 34).padEnd(34)} ${String(result.fetched).padStart(7)} ` +
+        `${String(result.added).padStart(6)} ${String(result.duplicates).padStart(6)} ` +
+        `${String(result.promotions).padStart(6)}${result.ok ? '' : '  ✕'}`,
+    );
+  }
+
+  heading('EMPLOYER / SOURCE SEPARATION');
+  console.log(`  ${store.employers.count()} distinct employers from ${enabled.length} sources`);
+  const perSource = store.sourceAnalytics.performance();
+  const boardWide = perSource
+    .filter((p) => ['aggregate_api', 'rss', 'json_feed'].includes(p.sourceKind))
+    .sort((a, b) => b.fetched - a.fetched)
+    .slice(0, 5);
+  for (const entry of boardWide) {
+    console.log(
+      `  ${entry.name.slice(0, 34).padEnd(34)} ${String(entry.fetched).padStart(5)} postings, ` +
+        `${String(entry.unique).padStart(4)} unique, ${String(entry.canonical).padStart(4)} canonical`,
+    );
+  }
+
+  heading('OCCURRENCE INTEGRITY');
+  // Read straight from SQL rather than through the query layer, so a bug in the
+  // query cannot make these invariants look satisfied when they are not.
+  const drizzle = await runner.executeId(resolve(root, 'node_modules/drizzle-orm/index.js'));
+  const distribution = store.db.all(drizzle.sql`
+    SELECT n, COUNT(*) AS jobs FROM (
+      SELECT job_id, COUNT(*) AS n FROM job_source_occurrences GROUP BY job_id
+    ) GROUP BY n ORDER BY n`);
+  for (const row of distribution) {
+    console.log(`  ${String(row.jobs).padStart(5)} jobs reported by ${row.n} source(s)`);
+  }
+
+  const orphans = store.db.get(drizzle.sql`
+    SELECT COUNT(*) AS n FROM jobs
+    WHERE NOT EXISTS (SELECT 1 FROM job_source_occurrences o WHERE o.job_id = jobs.id)`);
+  console.log(`  ${orphans.n} jobs with no occurrence at all (must be 0)`);
+
+  const canonicalCounts = store.db.get(drizzle.sql`
+    SELECT
+      SUM(CASE WHEN c = 1 THEN 1 ELSE 0 END) AS exactly_one,
+      SUM(CASE WHEN c <> 1 THEN 1 ELSE 0 END) AS wrong
+    FROM (
+      SELECT job_id, SUM(is_canonical) AS c FROM job_source_occurrences GROUP BY job_id
+    )`);
+  console.log(
+    `  ${canonicalCounts.exactly_one} jobs have exactly one canonical occurrence, ` +
+      `${canonicalCounts.wrong} do not (must be 0)`,
+  );
+
+  const mismatched = store.db.get(drizzle.sql`
+    SELECT COUNT(*) AS n FROM jobs j
+    JOIN job_source_occurrences o ON o.job_id = j.id AND o.is_canonical = 1
+    WHERE j.apply_url <> o.apply_url`);
+  console.log(`  ${mismatched.n} jobs whose apply URL disagrees with their canonical source (must be 0)`);
+
+  heading('REQUIRED ATTRIBUTIONS');
+  for (const attribution of store.sources.requiredAttributions()) {
+    console.log(`  ${attribution.text} — ${attribution.url}`);
+  }
+
+  heading('CANONICAL PROVENANCE');
+  const multiSource = store.jobs
+    .query({ filter: {}, sort: 'fit', limit: 400, offset: 0 })
+    .items.filter((item) => item.sourceCount > 1);
+  console.log(`  ${multiSource.length} jobs were reported by more than one source`);
+  for (const item of multiSource.slice(0, 6)) {
+    const detail = store.jobs.getDetail(item.id);
+    console.log();
+    console.log(`  ${item.title.slice(0, 58)}`);
+    console.log(`    employer   ${detail.employerName}`);
+    console.log(
+      `    canonical  ${detail.canonicalSource?.sourceName ?? '—'} ` +
+        `(priority ${detail.canonicalSource?.priority ?? '—'})`,
+    );
+    console.log(`    found via  ${detail.discoveredVia?.name ?? '—'}`);
+    console.log(`    also on    ${detail.occurrences.filter((o) => !o.isCanonical).map((o) => o.provider).join(', ') || '—'}`);
+    console.log(`    apply      ${detail.applyUrl.slice(0, 70)}`);
+  }
 
   heading('SCORING');
   const counts = store.jobs.tierCounts({});
@@ -141,7 +254,7 @@ try {
     const detail = store.jobs.getDetail(item.id);
     console.log();
     console.log(`  ${String(item.score).padStart(3)}  ${item.title}`);
-    console.log(`       ${item.companyName} · ${item.locationLabel} · ${item.remoteType}${item.salaryLabel ? ` · ${item.salaryLabel}` : ''}`);
+    console.log(`       ${item.employerName} · ${item.locationLabel} · ${item.remoteType}${item.salaryLabel ? ` · ${item.salaryLabel}` : ''}`);
     if (detail?.match) {
       const { explanation } = detail.match;
       if (explanation.strengths.length) console.log(`       + ${explanation.strengths.slice(0, 4).join(', ')}`);
@@ -160,7 +273,7 @@ try {
   });
   console.log(`  ${queue.total} remote jobs scoring 70+\n`);
   for (const item of queue.items) {
-    console.log(`  ${String(item.score).padStart(3)}  ${item.title.slice(0, 52).padEnd(52)} ${item.companyName}`);
+    console.log(`  ${String(item.score).padStart(3)}  ${item.title.slice(0, 52).padEnd(52)} ${item.employerName}`);
   }
 
   heading('HARD REQUIREMENT DETECTION');
@@ -174,10 +287,11 @@ try {
   heading('SALARY PARSING');
   const paid = store.db.all(
     (await runner.executeId(resolve(root, 'node_modules/drizzle-orm/index.js'))).sql`
-      SELECT title, company_name AS company, salary_min AS min, salary_max AS max,
-             salary_period AS period, salary_source AS source
-      FROM jobs WHERE salary_annual_max IS NOT NULL
-      ORDER BY salary_annual_max DESC LIMIT 6`,
+      SELECT j.title, e.display_name AS company, j.salary_min AS min, j.salary_max AS max,
+             j.salary_period AS period, j.salary_source AS source
+      FROM jobs j JOIN employers e ON e.id = j.employer_id
+      WHERE j.salary_annual_max IS NOT NULL
+      ORDER BY j.salary_annual_max DESC LIMIT 6`,
   );
   console.log(`  ${paid.length > 0 ? '' : 'No published salaries in this sample.'}`);
   for (const row of paid) {
@@ -197,7 +311,10 @@ try {
   store.close();
   const reopened = new JobOsStore({ path: dbPath, migrationsDir: resolve(root, 'packages/database/migrations') });
   console.log(`  Closed and reopened: ${reopened.jobs.count()} jobs still present (was ${before})`);
-  console.log(`  Companies: ${reopened.companies.count()}, matches: ${reopened.matches.count()}`);
+  console.log(
+    `  Sources: ${reopened.sources.count()}, employers: ${reopened.employers.count()}, ` +
+      `matches: ${reopened.matches.count()}`,
+  );
   reopened.close();
 
   console.log();

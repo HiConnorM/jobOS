@@ -82,15 +82,47 @@ export class HttpClient {
     this.onLog = options.onLog;
   }
 
+  /**
+   * Fetch a text document (RSS, Atom, HTML). Shares the throttling, retry, and
+   * conditional-request behaviour of fetchJson.
+   */
+  async fetchText(url: string, options: FetchJsonOptions = {}): Promise<string> {
+    const body = await this.request(url, options, 'text');
+    return body as string;
+  }
+
   async fetchJson<T>(url: string, options: FetchJsonOptions = {}): Promise<T> {
+    return (await this.request(url, options, 'json')) as T;
+  }
+
+  private async request(
+    url: string,
+    options: FetchJsonOptions,
+    mode: 'json' | 'text',
+  ): Promise<unknown> {
     if (!options.immediate) await this.throttle(url);
 
-    const cached = this.cache.get(url);
+    // Keyed by mode as well as URL: a 304 must not hand back a JSON body to a
+    // caller that asked for text, or vice versa.
+    const cacheKey = `${mode}:${url}`;
+    const cached = this.cache.get(cacheKey);
     const headers: Record<string, string> = {
-      accept: 'application/json',
+      accept:
+        mode === 'json'
+          ? 'application/json'
+          : 'application/rss+xml, application/atom+xml, application/xml, text/xml, text/html;q=0.9, */*;q=0.8',
       'user-agent': this.userAgent,
-      ...options.headers,
     };
+    // Caller headers are merged case-insensitively so a per-source override
+    // replaces the default rather than being sent alongside it. USAJOBS is the
+    // reason: it authenticates by requiring User-Agent to be exactly the
+    // registered email, and two user-agent entries are combined into one
+    // comma-joined value that the API rejects.
+    for (const [name, value] of Object.entries(options.headers ?? {})) {
+      const lower = name.toLowerCase();
+      delete headers[lower];
+      headers[lower] = value;
+    }
     if (cached?.etag) headers['if-none-match'] = cached.etag;
     if (cached?.lastModified) headers['if-modified-since'] = cached.lastModified;
 
@@ -115,7 +147,7 @@ export class HttpClient {
         // 304 means the board has not changed since the last scan.
         if (response.status === 304 && cached) {
           this.onLog?.('debug', 'Source unchanged since last scan', { url });
-          return cached.body as T;
+          return cached.body;
         }
 
         if (response.status === 429 || response.status >= 500) {
@@ -133,25 +165,31 @@ export class HttpClient {
 
         const text = await response.text();
         let body: unknown;
-        try {
-          body = JSON.parse(text) as unknown;
-        } catch {
-          throw new AppError('SOURCE_PARSE', `Response from ${hostOf(url)} was not valid JSON`, {
-            url,
-          });
+        if (mode === 'text') {
+          // Feeds and career pages are XML or HTML; parsing them as JSON would
+          // fail every RSS and JSON-LD source.
+          body = text;
+        } else {
+          try {
+            body = JSON.parse(text) as unknown;
+          } catch {
+            throw new AppError('SOURCE_PARSE', `Response from ${hostOf(url)} was not valid JSON`, {
+              url,
+            });
+          }
         }
 
         const etag = response.headers.get('etag');
         const lastModified = response.headers.get('last-modified');
         if (etag || lastModified) {
-          this.cache.set(url, {
+          this.cache.set(cacheKey, {
             body,
             ...(etag ? { etag } : {}),
             ...(lastModified ? { lastModified } : {}),
           });
         }
 
-        return body as T;
+        return body;
       } catch (err) {
         if (err instanceof AppError) throw err;
         if (isAbortError(err)) {

@@ -23,7 +23,13 @@ export default defineConfig({
   test: {
     globals: false,
     environment: 'node',
-    include: ['packages/**/*.test.ts', 'tests/**/*.test.ts'],
+    include: [
+      'packages/**/*.test.ts',
+      'tests/**/*.test.ts',
+      // Main-process services are testable in isolation; `electron` itself is
+      // stubbed per-test since it only exists inside a running app.
+      'apps/desktop/electron/**/*.test.ts',
+    ],
     exclude: ['**/node_modules/**', '**/dist/**'],
     testTimeout: 20_000,
     pool: 'threads',

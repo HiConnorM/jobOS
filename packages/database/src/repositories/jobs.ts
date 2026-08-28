@@ -1,6 +1,7 @@
 import type {
   ApplicationStatus,
-  AtsProvider,
+  JobSourceRef,
+  SourceProvider,
   JobDetail,
   JobFacets,
   JobListItem,
@@ -21,21 +22,36 @@ import {
   ROLE_FAMILY_LABELS,
   formatSalaryRange,
   normalizeTitle,
+  SOURCE_PRIORITY,
 } from '@jobos/shared';
 // Dedupe hashing is Node-only; see the note in @jobos/shared's browser barrel.
 import { contentHash, dedupeKey, findDuplicate } from '@jobos/shared/node';
 import { and, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import type { JobOsDatabase } from '../client.js';
-import { applications, companies, jobFeedback, jobMatches, jobSources, jobs } from '../schema.js';
+import {
+  applications,
+  employers,
+  jobFeedback,
+  jobMatches,
+  jobSourceOccurrences,
+  jobs,
+} from '../schema.js';
 import { nowIso, parseJson, parseStringArray, stringifyJson } from '../json.js';
 
 export interface UpsertResult {
   jobId: number;
-  outcome: 'added' | 'updated' | 'duplicate';
+  outcome: 'added' | 'updated' | 'duplicate' | 'promoted';
+  /** True when a higher-priority source took over the canonical record. */
+  promoted: boolean;
 }
 
 export interface UpsertContext {
-  companyId: number;
+  /** The employer this job belongs to, resolved by the scanner. */
+  employerId: number;
+  /** The configured source that reported it. */
+  sourceConfigId: number;
+  /** Provenance quality of that source. */
+  sourcePriority: number;
   /** Metro ids the job's locations resolved to, precomputed by the scanner. */
   metroIds: string[];
   seenAt?: string;
@@ -52,10 +68,22 @@ export class JobRepository {
    * recorded against the canonical job so the provenance is still visible in
    * the detail view.
    */
+  /**
+   * Insert or update a job, collapsing every source that reports it onto one
+   * canonical record.
+   *
+   * Provenance is the point. The same role appears on an aggregate board and
+   * on the employer's own ATS; the user should see one job, applying through
+   * the employer, while still being able to tell where it was first spotted.
+   * Which source "wins" is decided by priority, never by recency — an
+   * aggregator crawling a job today does not make its copy better than the
+   * employer's own posting from last week.
+   */
   upsert(job: NormalizedJob, context: UpsertContext): UpsertResult {
     const seenAt = context.seenAt ?? nowIso();
     const key = dedupeKey(job);
     const hash = contentHash(job);
+    const priority = job.priority ?? context.sourcePriority ?? SOURCE_PRIORITY.AGGREGATE_BOARD;
 
     // Only rows that could plausibly collide are loaded — a full table scan
     // here would make a large scan quadratic.
@@ -87,11 +115,12 @@ export class JobRepository {
       candidates,
     );
 
-    const values = {
+    const canonicalValues = {
       provider: job.provider,
       externalId: job.externalId,
-      companyId: context.companyId,
-      companyName: job.companyName,
+      employerId: context.employerId,
+      employerName: job.employerName,
+      employerDomain: job.employerDomain ?? null,
       title: job.title,
       normalizedTitle: normalizeTitle(job.title),
       descriptionHtml: job.descriptionHtml,
@@ -117,54 +146,112 @@ export class JobRepository {
       contentHash: hash,
       dedupeKey: key,
       rawPayload: stringifyJson(job.raw),
+      opportunityClass: job.opportunityClass ?? 'employment',
+      tags: stringifyJson(job.tags ?? []),
+      canonicalSourceId: context.sourceConfigId,
+      canonicalPriority: priority,
       lastSeenAt: seenAt,
       isActive: true,
       closedAt: null,
     };
 
-    if (duplicate) {
-      const isSameSource =
-        duplicate.provider === job.provider && duplicate.externalId === job.externalId;
-
-      if (isSameSource) {
-        this.db.update(jobs).set(values).where(eq(jobs.id, duplicate.id)).run();
-        return { jobId: duplicate.id, outcome: 'updated' };
-      }
-
-      // Different source, same opportunity: keep the canonical row and record
-      // where else it was seen.
-      this.db
-        .update(jobs)
-        .set({ lastSeenAt: seenAt, isActive: true, closedAt: null })
-        .where(eq(jobs.id, duplicate.id))
-        .run();
-      this.db
-        .insert(jobSources)
+    if (!duplicate) {
+      const inserted = this.db
+        .insert(jobs)
         .values({
-          jobId: duplicate.id,
-          provider: job.provider,
-          externalId: job.externalId,
-          companyId: context.companyId,
-          companyName: job.companyName,
-          sourceUrl: job.sourceUrl,
-          applyUrl: job.applyUrl,
+          ...canonicalValues,
           firstSeenAt: seenAt,
-          lastSeenAt: seenAt,
+          discoveredViaSourceId: context.sourceConfigId,
         })
-        .onConflictDoUpdate({
-          target: [jobSources.provider, jobSources.externalId],
-          set: { lastSeenAt: seenAt },
-        })
-        .run();
-      return { jobId: duplicate.id, outcome: 'duplicate' };
+        .returning({ id: jobs.id })
+        .get();
+      this.recordOccurrence(inserted.id, job, context, priority, true, seenAt);
+      return { jobId: inserted.id, outcome: 'added', promoted: false };
     }
 
-    const inserted = this.db
-      .insert(jobs)
-      .values({ ...values, firstSeenAt: seenAt })
-      .returning({ id: jobs.id })
+    const existing = this.db
+      .select({
+        canonicalPriority: jobs.canonicalPriority,
+        provider: jobs.provider,
+        externalId: jobs.externalId,
+      })
+      .from(jobs)
+      .where(eq(jobs.id, duplicate.id))
       .get();
-    return { jobId: inserted.id, outcome: 'added' };
+
+    const isSameSource =
+      duplicate.provider === job.provider && duplicate.externalId === job.externalId;
+    const existingPriority = existing?.canonicalPriority ?? SOURCE_PRIORITY.AGGREGATE_BOARD;
+
+    // A discovery record points at a posting rather than being one, so it never
+    // supplies canonical data even when it is the only thing we have.
+    const canBeCanonical = job.isDiscoveryOnly !== true;
+    const outranksExisting = canBeCanonical && priority > existingPriority;
+
+    if (isSameSource) {
+      // Refreshing the record that already owns this job.
+      this.db.update(jobs).set(canonicalValues).where(eq(jobs.id, duplicate.id)).run();
+      this.recordOccurrence(duplicate.id, job, context, priority, true, seenAt);
+      return { jobId: duplicate.id, outcome: 'updated', promoted: false };
+    }
+
+    if (outranksExisting) {
+      // A better source has been found: it takes over the canonical fields —
+      // description, salary, and crucially the employer's own application URL.
+      this.db.update(jobs).set(canonicalValues).where(eq(jobs.id, duplicate.id)).run();
+      this.db
+        .update(jobSourceOccurrences)
+        .set({ isCanonical: false })
+        .where(eq(jobSourceOccurrences.jobId, duplicate.id))
+        .run();
+      this.recordOccurrence(duplicate.id, job, context, priority, true, seenAt);
+      return { jobId: duplicate.id, outcome: 'promoted', promoted: true };
+    }
+
+    // A lower-or-equal-priority source: recorded for provenance, but it does
+    // not touch the canonical data. `last_seen_at` still advances so the job is
+    // not closed while an aggregator still lists it.
+    this.db
+      .update(jobs)
+      .set({ lastSeenAt: seenAt, isActive: true, closedAt: null })
+      .where(eq(jobs.id, duplicate.id))
+      .run();
+    this.recordOccurrence(duplicate.id, job, context, priority, false, seenAt);
+    return { jobId: duplicate.id, outcome: 'duplicate', promoted: false };
+  }
+
+  /** Record (or refresh) one source's sighting of a job. */
+  private recordOccurrence(
+    jobId: number,
+    job: NormalizedJob,
+    context: UpsertContext,
+    priority: number,
+    isCanonical: boolean,
+    seenAt: string,
+  ): void {
+    this.db
+      .insert(jobSourceOccurrences)
+      .values({
+        jobId,
+        provider: job.provider,
+        externalId: job.externalId,
+        sourceConfigId: context.sourceConfigId,
+        employerNameAtSource: job.employerName,
+        sourceUrl: job.sourceUrl,
+        applyUrl: job.applyUrl,
+        priority,
+        isCanonical,
+        titleAtSource: job.title,
+        firstSeenAt: seenAt,
+        lastSeenAt: seenAt,
+      })
+      .onConflictDoUpdate({
+        target: [jobSourceOccurrences.provider, jobSourceOccurrences.externalId],
+        // firstSeenAt is deliberately absent: it records when this source first
+        // reported the job, which never changes.
+        set: { lastSeenAt: seenAt, isCanonical, priority, jobId },
+      })
+      .run();
   }
 
   /**
@@ -173,14 +260,14 @@ export class JobRepository {
    * Only companies that were actually scanned are considered: a source that
    * errored must not silently close every job it previously supplied.
    */
-  closeMissing(companyIds: number[], scanStartedAt: string): number {
-    if (companyIds.length === 0) return 0;
+  closeMissing(sourceConfigIds: number[], scanStartedAt: string): number {
+    if (sourceConfigIds.length === 0) return 0;
     const result = this.db
       .update(jobs)
       .set({ isActive: false, closedAt: nowIso() })
       .where(
         and(
-          inArray(jobs.companyId, companyIds),
+          inArray(jobs.canonicalSourceId, sourceConfigIds),
           eq(jobs.isActive, true),
           sql`${jobs.lastSeenAt} < ${scanStartedAt}`,
         ),
@@ -195,12 +282,16 @@ export class JobRepository {
 
     const rows = this.db.all<JobListRow>(sql`
       SELECT
-        j.id, j.title, j.company_id AS companyId, j.company_name AS companyName,
+        j.id, j.title, j.employer_id AS employerId, j.employer_name AS employerName,
         j.provider, j.locations, j.remote_type AS remoteType,
+        j.opportunity_class AS opportunityClass,
         j.salary_min AS salaryMin, j.salary_max AS salaryMax, j.salary_period AS salaryPeriod,
         j.salary_annual_max AS salaryAnnualMax,
         j.posted_at AS postedAt, j.first_seen_at AS firstSeenAt, j.apply_url AS applyUrl,
         j.is_hidden AS isHidden,
+        cs.name AS canonicalSourceName,
+        dv.name AS discoveredViaName,
+        (SELECT COUNT(*) FROM job_source_occurrences o WHERE o.job_id = j.id) AS sourceCount,
         m.score, m.tier, m.primary_role_family AS primaryRoleFamily,
         m.degree_requirement AS degreeRequirement, m.clearance, m.risk_count AS riskCount,
         COALESCE(a.status, 'discovered') AS status,
@@ -209,6 +300,8 @@ export class JobRepository {
       LEFT JOIN job_matches m ON m.job_id = j.id
       LEFT JOIN applications a ON a.job_id = j.id
       LEFT JOIN job_feedback f ON f.job_id = j.id
+      LEFT JOIN source_configs cs ON cs.id = j.canonical_source_id
+      LEFT JOIN source_configs dv ON dv.id = j.discovered_via_source_id
       WHERE ${where}
       ORDER BY ${orderBy}
       LIMIT ${request.limit} OFFSET ${request.offset}
@@ -283,7 +376,7 @@ export class JobRepository {
       sql`SELECT m.primary_role_family AS value, COUNT(*) AS n ${base} GROUP BY m.primary_role_family ORDER BY n DESC LIMIT 30`,
     );
     const companyRows = this.db.all<{ value: number; label: string; n: number }>(
-      sql`SELECT j.company_id AS value, j.company_name AS label, COUNT(*) AS n ${base} GROUP BY j.company_id ORDER BY n DESC LIMIT 50`,
+      sql`SELECT j.employer_id AS value, j.employer_name AS label, COUNT(*) AS n ${base} GROUP BY j.employer_id ORDER BY n DESC LIMIT 50`,
     );
     const statusRows = this.db.all<{ value: string; n: number }>(
       sql`SELECT COALESCE(a.status, 'discovered') AS value, COUNT(*) AS n ${base} GROUP BY COALESCE(a.status, 'discovered')`,
@@ -335,7 +428,7 @@ export class JobRepository {
     const row = this.db
       .select()
       .from(jobs)
-      .leftJoin(companies, eq(companies.id, jobs.companyId))
+      .leftJoin(employers, eq(employers.id, jobs.employerId))
       .where(eq(jobs.id, id))
       .get();
     if (!row) return null;
@@ -344,21 +437,60 @@ export class JobRepository {
     const match = this.db.select().from(jobMatches).where(eq(jobMatches.jobId, id)).get();
     const application = this.db.select().from(applications).where(eq(applications.jobId, id)).get();
     const feedback = this.db.select().from(jobFeedback).where(eq(jobFeedback.jobId, id)).get();
-    const duplicateSources = this.db
-      .select()
-      .from(jobSources)
-      .where(eq(jobSources.jobId, id))
-      .all();
+    const occurrenceRows = this.db.all<OccurrenceRow>(sql`
+      SELECT o.*, sc.name AS sourceName, sc.source_kind AS sourceKind,
+             sc.attribution_text AS attributionText, sc.attribution_url AS attributionUrl
+      FROM job_source_occurrences o
+      LEFT JOIN source_configs sc ON sc.id = o.source_config_id
+      WHERE o.job_id = ${id}
+      ORDER BY o.is_canonical DESC, o.priority DESC, o.first_seen_at ASC
+    `);
+
+    const occurrences: JobSourceRef[] = occurrenceRows.map((row) => ({
+      id: row.id,
+      provider: row.provider as SourceProvider,
+      sourceName: row.sourceName,
+      sourceKind: row.sourceKind as JobSourceRef['sourceKind'],
+      sourceUrl: row.source_url,
+      applyUrl: row.apply_url,
+      priority: row.priority,
+      isCanonical: row.is_canonical === 1,
+      firstSeenAt: row.first_seen_at,
+      lastSeenAt: row.last_seen_at,
+      attribution:
+        row.attributionText && row.attributionUrl
+          ? { text: row.attributionText, url: row.attributionUrl }
+          : null,
+    }));
+
+    const discoveredViaRow = job.discoveredViaSourceId
+      ? this.db.get<{ id: number; name: string; provider: string }>(sql`
+          SELECT id, name, provider FROM source_configs WHERE id = ${job.discoveredViaSourceId}
+        `)
+      : undefined;
 
     const locations = parseJson<ParsedLocation[]>(job.locations, []);
 
     return {
       id: job.id,
-      provider: job.provider as AtsProvider,
+      provider: job.provider as SourceProvider,
       externalId: job.externalId,
-      companyId: job.companyId,
-      companyName: job.companyName,
-      companyIndustry: row.companies?.industry ?? null,
+      employerId: job.employerId,
+      employerName: job.employerName,
+      employerDomain: job.employerDomain,
+      employerCareerUrl: row.employers?.careerPageUrl ?? null,
+      companyIndustry: row.employers?.industry ?? null,
+      opportunityClass: job.opportunityClass as JobDetail['opportunityClass'],
+      tags: parseStringArray(job.tags),
+      canonicalSource: occurrences.find((o) => o.isCanonical) ?? null,
+      discoveredVia: discoveredViaRow
+        ? {
+            id: discoveredViaRow.id,
+            name: discoveredViaRow.name,
+            provider: discoveredViaRow.provider as SourceProvider,
+          }
+        : null,
+      occurrences,
       title: job.title,
       descriptionHtml: job.descriptionHtml,
       descriptionText: job.descriptionText,
@@ -385,11 +517,6 @@ export class JobRepository {
       applyUrl: job.applyUrl,
       sourceUrl: job.sourceUrl,
       isActive: job.isActive,
-      duplicateSources: duplicateSources.map((s) => ({
-        provider: s.provider as AtsProvider,
-        sourceUrl: s.sourceUrl,
-        companyName: s.companyName,
-      })),
       match: match
         ? {
             score: match.score,
@@ -445,7 +572,7 @@ export class JobRepository {
   }[] {
     const rows = this.db.all<ScoringRow>(sql`
       SELECT j.id, j.title, j.description_text AS descriptionText, j.remote_type AS remoteType,
-             j.locations, j.posted_at AS postedAt, j.company_name AS companyName,
+             j.locations, j.posted_at AS postedAt, j.employer_name AS companyName,
              j.salary_min AS salaryMin, j.salary_max AS salaryMax, j.salary_period AS salaryPeriod,
              j.salary_annual_min AS salaryAnnualMin, j.salary_annual_max AS salaryAnnualMax,
              j.salary_raw AS salaryRaw,
@@ -484,7 +611,7 @@ export class JobRepository {
   /** All active apply URLs, used by the exporter and the duplicate audit. */
   allForExport(): Record<string, unknown>[] {
     return this.db.all<Record<string, unknown>>(sql`
-      SELECT j.id, j.company_name AS company, j.title, j.remote_type AS remote,
+      SELECT j.id, j.employer_name AS company, j.title, j.remote_type AS remote,
              j.location_raw AS location, j.salary_annual_min AS salaryMin,
              j.salary_annual_max AS salaryMax, j.posted_at AS postedAt,
              j.first_seen_at AS discoveredAt, j.apply_url AS applyUrl, j.provider,
@@ -502,9 +629,13 @@ export class JobRepository {
 interface JobListRow {
   id: number;
   title: string;
-  companyId: number;
-  companyName: string;
+  employerId: number;
+  employerName: string;
   provider: string;
+  opportunityClass: string;
+  canonicalSourceName: string | null;
+  discoveredViaName: string | null;
+  sourceCount: number;
   locations: string;
   remoteType: string;
   salaryMin: number | null;
@@ -523,6 +654,25 @@ interface JobListRow {
   riskCount: number | null;
   status: string;
   sentiment: string | null;
+}
+
+interface OccurrenceRow {
+  id: number;
+  provider: string;
+  external_id: string;
+  source_config_id: number | null;
+  employer_name_at_source: string;
+  source_url: string;
+  apply_url: string;
+  priority: number;
+  is_canonical: number;
+  title_at_source: string | null;
+  first_seen_at: string;
+  last_seen_at: string;
+  sourceName: string | null;
+  sourceKind: string | null;
+  attributionText: string | null;
+  attributionUrl: string | null;
 }
 
 interface ScoringRow {
@@ -547,9 +697,17 @@ function toListItem(row: JobListRow): JobListItem {
   return {
     id: row.id,
     title: row.title,
-    companyId: row.companyId,
-    companyName: row.companyName,
-    provider: row.provider as AtsProvider,
+    employerId: row.employerId,
+    employerName: row.employerName,
+    provider: row.provider as SourceProvider,
+    canonicalSourceName: row.canonicalSourceName,
+    // Only worth showing when it differs from the canonical source.
+    discoveredViaName:
+      row.discoveredViaName && row.discoveredViaName !== row.canonicalSourceName
+        ? row.discoveredViaName
+        : null,
+    sourceCount: row.sourceCount ?? 1,
+    opportunityClass: row.opportunityClass as JobListItem['opportunityClass'],
     locationLabel: describeLocations(locations),
     remoteType: row.remoteType as RemoteType,
     salaryLabel: formatSalaryRange(
@@ -632,8 +790,19 @@ function buildWhere(filter: JobQuery['filter']): SQL {
   if (filter.roleFamilies?.length) {
     clauses.push(sql`m.primary_role_family IN ${filter.roleFamilies}`);
   }
-  if (filter.companyIds?.length) {
-    clauses.push(sql`j.company_id IN ${filter.companyIds}`);
+  if (filter.employerIds?.length) {
+    clauses.push(sql`j.employer_id IN ${filter.employerIds}`);
+  }
+  if (filter.sourceConfigIds?.length) {
+    // Match a job if *any* source reported it, not only the canonical one —
+    // "what did Remote OK contribute?" must include jobs it lost to an ATS.
+    clauses.push(
+      sql`EXISTS (SELECT 1 FROM job_source_occurrences o
+                  WHERE o.job_id = j.id AND o.source_config_id IN ${filter.sourceConfigIds})`,
+    );
+  }
+  if (filter.opportunityClasses?.length) {
+    clauses.push(sql`j.opportunity_class IN ${filter.opportunityClasses}`);
   }
   if (filter.statuses?.length) {
     clauses.push(sql`COALESCE(a.status, 'discovered') IN ${filter.statuses}`);
@@ -667,7 +836,7 @@ function buildWhere(filter: JobQuery['filter']): SQL {
   if (filter.search?.trim()) {
     const term = `%${filter.search.trim().toLowerCase()}%`;
     clauses.push(
-      sql`(LOWER(j.title) LIKE ${term} OR LOWER(j.company_name) LIKE ${term} OR LOWER(j.description_text) LIKE ${term})`,
+      sql`(LOWER(j.title) LIKE ${term} OR LOWER(j.employer_name) LIKE ${term} OR LOWER(j.description_text) LIKE ${term})`,
     );
   }
 
@@ -684,7 +853,7 @@ function buildOrderBy(sort: JobQuery['sort']): SQL {
     case 'lowest_risk':
       return sql`COALESCE(m.risk_count, 99) ASC, COALESCE(m.score, 0) DESC`;
     case 'company':
-      return sql`j.company_name ASC, COALESCE(m.score, 0) DESC`;
+      return sql`j.employer_name ASC, COALESCE(m.score, 0) DESC`;
     case 'fit':
     default:
       return sql`COALESCE(m.score, 0) DESC, j.first_seen_at DESC`;

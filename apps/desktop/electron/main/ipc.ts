@@ -3,12 +3,13 @@ import { readFile } from 'node:fs/promises';
 import { basename } from 'node:path';
 import type {
   AppSettings,
-  CompanySourceInput,
+  SourceConfigInput,
   IpcChannel,
   IpcContract,
   IpcEventName,
   IpcEvents,
   Logger,
+  SourceKind,
 } from '@jobos/shared';
 import {
   AppError,
@@ -17,15 +18,33 @@ import {
   IPC_CHANNELS,
   IPC_PARAM_SCHEMAS,
   ROLE_FAMILY_LABELS,
+  SOURCE_PRIORITY,
   errorMessage,
   formatSalaryRange,
 } from '@jobos/shared';
 import type { JobOsStore } from '@jobos/database';
 import { databaseSizeBytes } from '@jobos/database';
-import { STARTER_COMPANY_REGISTRY, adapterOptions } from '@jobos/job-sources';
+import {
+  DISCOVERY_SOURCES,
+  HttpClient,
+  STARTER_REGISTRY,
+  adapterOptions,
+  discoverySearchUrl,
+  identifyAts,
+  parseBoardUrl,
+  resolveCanonicalUrl,
+} from '@jobos/job-sources';
 import { importResumeFile } from '@jobos/resume';
 import { buildSeedAnswers, prepareApplication } from '@jobos/application-assistant';
+import {
+  extractJobPostings,
+  locationTextFromJsonLd,
+  normalizeJob,
+  workplaceTypeFromJsonLd,
+} from '@jobos/job-sources';
+import { shortHash } from '@jobos/shared/node';
 import type { Scanner } from './services/scanner.js';
+import type { SecretStore } from './services/secrets.js';
 import type { JobScorer } from './services/scorer.js';
 import type { ScanScheduler } from './services/scheduler.js';
 import { OllamaProvider, disabledAIStatus } from './services/ai-provider.js';
@@ -41,6 +60,7 @@ export interface IpcContext {
   scanner: Scanner;
   scorer: JobScorer;
   scheduler: ScanScheduler;
+  secrets: SecretStore;
   logger: Logger;
   appVersion: string;
   getWindow: () => BrowserWindow | null;
@@ -163,7 +183,7 @@ function buildHandlers(): HandlerMap {
         complete: settings.onboardingComplete,
         hasResume: store.resumes.count() > 0,
         hasProfile: store.candidate.getProfileId() !== null,
-        hasCompanies: store.companies.count() > 0,
+        hasCompanies: store.sources.count() > 0,
       };
     },
 
@@ -174,7 +194,7 @@ function buildHandlers(): HandlerMap {
     },
 
     'onboarding:loadStarterRegistry': (_p, { store, logger }) => {
-      const result = store.companies.importMany(STARTER_COMPANY_REGISTRY);
+      const result = store.sources.importMany(STARTER_REGISTRY);
       logger.info('Starter registry loaded', result);
       return { added: result.added, skipped: result.skipped };
     },
@@ -276,41 +296,41 @@ function buildHandlers(): HandlerMap {
 
     'searchProfiles:delete': ({ id }, { store }) => store.searchProfiles.delete(id),
 
-    // ---- Companies ------------------------------------------------------
-    'companies:list': (_p, { store }) => store.companies.list(),
+    // ---- Sources --------------------------------------------------------
+    'sources:list': (_p, { store }) => store.sources.list(),
 
-    'companies:save': (input, { store }) => {
-      store.companies.save(input as CompanySourceInput & { id?: number });
-      return store.companies.list();
+    'sources:save': (input, { store }) => {
+      store.sources.save(input as SourceConfigInput & { id?: number });
+      return store.sources.list();
     },
 
-    'companies:delete': ({ id }, { store, getWindow }) => {
-      store.companies.delete(id);
+    'sources:delete': ({ id }, { store, getWindow }) => {
+      store.sources.delete(id);
       sendEvent(getWindow(), 'jobs:changed', { reason: 'scan' });
-      return store.companies.list();
+      return store.sources.list();
     },
 
-    'companies:setEnabled': ({ id, enabled }, { store }) => {
-      store.companies.setEnabled(id, enabled);
-      return store.companies.list();
+    'sources:setEnabled': ({ id, enabled }, { store }) => {
+      store.sources.setEnabled(id, enabled);
+      return store.sources.list();
     },
 
-    'companies:test': async ({ provider, identifier }, { scanner }) =>
+    'sources:test': async ({ provider, identifier }, { scanner }) =>
       scanner.testSource(provider, identifier),
 
-    'companies:scanOne': async ({ id }, { scanner, getWindow }) => {
-      const summary = await scanner.run({ companyIds: [id] });
+    'sources:scanOne': async ({ id }, { scanner, getWindow }) => {
+      const summary = await scanner.run({ sourceIds: [id] });
       sendEvent(getWindow(), 'jobs:changed', { reason: 'scan' });
       return summary;
     },
 
-    'companies:import': ({ entries }, { store }) =>
-      store.companies.importMany(entries as CompanySourceInput[]),
+    'sources:import': ({ entries }, { store }) =>
+      store.sources.importMany(entries as SourceConfigInput[]),
 
-    'companies:importFile': async (_p, { store, getWindow }) => {
+    'sources:importFile': async (_p, { store, getWindow }) => {
       const window = getWindow();
       const result = await dialog.showOpenDialog(window ?? undefined!, {
-        title: 'Import company registry',
+        title: 'Import source registry',
         properties: ['openFile'],
         filters: [{ name: 'Registry', extensions: ['json', 'csv'] }],
       });
@@ -319,30 +339,68 @@ function buildHandlers(): HandlerMap {
 
       const text = await readFile(path, 'utf8');
       const entries = path.toLowerCase().endsWith('.csv')
-        ? parseCompanyCsv(text)
-        : parseCompanyJson(text);
-      return store.companies.importMany(entries);
+        ? parseSourceCsv(text)
+        : parseSourceJson(text);
+      return store.sources.importMany(entries);
     },
 
-    'companies:export': async (_p, { store, getWindow }) => {
-      const path = await pickSavePath(getWindow(), 'jobos-companies.json', [
+    'sources:export': async (_p, { store, getWindow }) => {
+      const path = await pickSavePath(getWindow(), 'jobos-sources.json', [
         { name: 'JSON', extensions: ['json'] },
       ]);
       if (!path) return null;
-      const entries = store.companies.list().map((c) => ({
-        name: c.name,
-        provider: c.provider,
-        identifier: c.identifier,
-        markets: c.markets,
-        industry: c.industry,
-        careerPageUrl: c.careerPageUrl,
-        enabled: c.enabled,
-        notes: c.notes,
+      const entries = store.sources.list().map((source) => ({
+        name: source.name,
+        provider: source.provider,
+        sourceKind: source.sourceKind,
+        identifier: source.identifier,
+        markets: source.markets,
+        priority: source.priority,
+        enabled: source.enabled,
+        attribution: source.attribution,
+        notes: source.notes,
       }));
       const { writeFile } = await import('node:fs/promises');
       await writeFile(path, JSON.stringify(entries, null, 2), 'utf8');
       return { path };
     },
+
+    'sources:providers': () => [
+      ...adapterOptions().map((a) => ({
+        id: a.id as string,
+        label: a.label,
+        identifierHint: a.identifierHint,
+        sourceKind: providerKind(a.id as string),
+      })),
+      ...DISCOVERY_SOURCES.map((d) => ({
+        id: d.id,
+        label: d.label,
+        identifierHint: 'Discovery source — opens a search, no automatic scan',
+        sourceKind: 'discovery',
+      })),
+    ],
+
+    'sources:parseUrl': ({ url }) => parseBoardUrl(url),
+
+    'sources:openDiscovery': async ({ id, query }) => {
+      // Opens the board's own search in the user's browser — JobOS never
+      // crawls these, so this is the whole interaction.
+      await shell.openExternal(discoverySearchUrl(id, query));
+      return true;
+    },
+
+    'sources:resolveUrl': async ({ url }, { store, logger }) => {
+      const http = buildHttpClient(store, logger);
+      const resolution = await resolveCanonicalUrl(url, { http });
+      return { ...resolution, atsProvider: resolution.atsProvider ?? null };
+    },
+
+    'sources:importJobUrl': async ({ url, sourceProvider }, context) =>
+      importJobFromUrl(url, sourceProvider ?? 'linkedin_manual', context),
+
+    'sources:importStructured': ({ payload }, context) => importStructuredJobs(payload, context),
+
+    'employers:list': (_p, { store }) => store.employers.list(),
 
     // ---- Jobs -----------------------------------------------------------
     'jobs:query': (request, { store }) => store.jobs.query(request),
@@ -427,12 +485,13 @@ function buildHandlers(): HandlerMap {
         scanRunning: scanner.isRunning,
         activeJobs: store.jobs.count(true),
         totalJobs: store.jobs.count(),
-        companiesEnabled: store.companies.countEnabled(),
+        companiesEnabled: store.sources.countEnabled(),
       };
     },
 
     // ---- Analytics ------------------------------------------------------
     'analytics:overview': (_p, { store }) => store.analytics.overview(),
+    'analytics:sources': (_p, { store }) => store.sourceAnalytics.performance(),
     'analytics:missingSkills': ({ minScore, limit }, { store }) =>
       store.matches.missingSkillStats(minScore ?? 80, limit ?? 25),
     'analytics:metros': ({ minScore }, { store }) =>
@@ -479,7 +538,7 @@ function buildHandlers(): HandlerMap {
         databaseSizeBytes: databaseSizeBytes(store.db),
         jobCount: store.jobs.count(),
         activeJobCount: store.jobs.count(true),
-        companyCount: store.companies.count(),
+        companyCount: store.sources.count(),
         applicationCount: store.applications.count(),
         logCount: store.logs.count(),
         aiProviderAvailable: ai.available,
@@ -537,6 +596,29 @@ function buildHandlers(): HandlerMap {
       if (settings.aiProvider !== 'ollama') return disabledAIStatus;
       return new OllamaProvider(settings.aiBaseUrl, settings.aiModel, logger).status();
     },
+
+    'credentials:status': (_p, { secrets }) => secrets.status(),
+
+    'credentials:setUsaJobs': (params, { secrets, scanner, store, logger }) => {
+      secrets.setUsaJobs(params);
+      // The running scanner holds its own copy, so it is refreshed here rather
+      // than only at the next app start.
+      scanner.setCredentials(secrets.read());
+
+      // Keyed sources are seeded disabled so a first scan never reports a
+      // failure the user cannot fix. Supplying a key turns them on; clearing it
+      // turns them off again, rather than leaving them to fail every scan.
+      for (const source of store.sources.list()) {
+        if (source.provider === 'usajobs' && source.requiresApiKey) {
+          store.sources.setEnabled(source.id, params !== null);
+        }
+      }
+
+      logger.info(params ? 'Stored USAJOBS credentials' : 'Cleared USAJOBS credentials', {
+        encrypted: secrets.isEncryptionAvailable(),
+      });
+      return secrets.status();
+    },
   };
 }
 
@@ -556,9 +638,260 @@ async function pickSavePath(
   return result.canceled || !result.filePath ? null : result.filePath;
 }
 
-const VALID_PROVIDERS = new Set(adapterOptions().map((a) => a.id as string));
+const VALID_PROVIDERS = new Set<string>([
+  ...adapterOptions().map((a) => a.id as string),
+  ...DISCOVERY_SOURCES.map((d) => d.id),
+]);
 
-function parseCompanyJson(text: string): CompanySourceInput[] {
+/** The source kind a provider implies, used when the caller does not say. */
+function providerKind(provider: string): SourceKind {
+  if (DISCOVERY_SOURCES.some((d) => d.id === provider)) return 'discovery';
+  switch (provider) {
+    case 'remoteok':
+    case 'remotive':
+    case 'jobicy':
+    case 'usajobs':
+      return 'aggregate_api';
+    case 'weworkremotely':
+    case 'generic_rss':
+      return 'rss';
+    case 'generic_jsonld':
+      return 'jsonld_page';
+    case 'custom_json':
+      return 'json_feed';
+    case 'indeed_import':
+      return 'manual_import';
+    default:
+      return 'employer_ats';
+  }
+}
+
+function buildHttpClient(store: JobOsStore, logger: Logger): HttpClient {
+  const settings = store.settings.getAll();
+  return new HttpClient({
+    requestsPerMinute: settings.requestsPerMinute,
+    onLog: (level, message, ctx) => logger[level](message, ctx),
+  });
+}
+
+/**
+ * Import a single job from a pasted URL.
+ *
+ * The URL is resolved to the employer's own posting where possible; where it
+ * cannot be, the original is kept and the caller is told. This is the path for
+ * LinkedIn, Wellfound, and anything else JobOS will not crawl — the user finds
+ * the job, JobOS does the parsing and scoring.
+ */
+async function importJobFromUrl(
+  url: string,
+  sourceProvider: string,
+  context: IpcContext,
+): Promise<{ jobId: number; resolved: boolean; note: string }> {
+  const { store, logger, scorer, getWindow } = context;
+  const http = buildHttpClient(store, logger);
+  const resolution = await resolveCanonicalUrl(url, { http });
+
+  // Read the resolved page for JobPosting markup; that is what turns a bare
+  // link into a scoreable job.
+  let html = '';
+  try {
+    html = await http.fetchText(resolution.url, { immediate: true });
+  } catch (err) {
+    throw new AppError(
+      'SOURCE_FETCH',
+      `Could not read that page: ${err instanceof Error ? err.message : 'unknown error'}`,
+    );
+  }
+
+  const postings = extractJobPostings(html);
+  const posting = postings[0];
+  if (!posting?.title) {
+    throw new AppError(
+      'SOURCE_PARSE',
+      'That page carries no JobPosting markup, so JobOS cannot read the role from it. Try the employer’s own posting URL.',
+    );
+  }
+
+  const employerName = posting.employerName ?? resolution.employerName;
+  if (!employerName) {
+    throw new AppError(
+      'SOURCE_PARSE',
+      'That page does not name the hiring employer, and JobOS will not guess one.',
+    );
+  }
+
+  const settings = store.settings.getAll();
+  const manualSource = ensureManualSource(store, sourceProvider);
+
+  const normalized = normalizeJob({
+    provider: manualSource.provider,
+    externalId: `manual-${shortHash(resolution.url, 20)}`,
+    employerName,
+    employerCareerUrl: posting.employerUrl ?? null,
+    sourceIdentifier: manualSource.identifier,
+    title: posting.title,
+    descriptionHtml: posting.descriptionHtml,
+    locationRaw: locationTextFromJsonLd(posting),
+    employmentTypeRaw: posting.employmentType,
+    workplaceTypeRaw: workplaceTypeFromJsonLd(posting),
+    structuredSalary: posting.salary,
+    postedAt: posting.datePosted,
+    applyUrl: posting.url ?? resolution.url,
+    sourceUrl: resolution.url,
+    metros: settings.metroAreas,
+    // A manually imported employer posting is trustworthy; one still pointing
+    // at an aggregator is not, so it keeps the lower manual priority.
+    priority:
+      resolution.confidence === 'high' ? SOURCE_PRIORITY.EMPLOYER_JSONLD : SOURCE_PRIORITY.MANUAL,
+    opportunityClass: posting.opportunityClass,
+    raw: posting,
+  });
+
+  const employer = store.employers.resolve({
+    name: employerName,
+    careerPageUrl: posting.employerUrl ?? null,
+  });
+
+  const result = store.jobs.upsert(normalized, {
+    employerId: employer.id,
+    sourceConfigId: manualSource.id,
+    sourcePriority: normalized.priority ?? SOURCE_PRIORITY.MANUAL,
+    metroIds: [
+      ...new Set(
+        normalized.locations.map((l) => l.metroId).filter((id): id is string => id !== null),
+      ),
+    ],
+  });
+
+  scorer.scoreAll();
+  sendEvent(getWindow(), 'jobs:changed', { reason: 'scan' });
+
+  return {
+    jobId: result.jobId,
+    resolved: resolution.resolved,
+    note: resolution.resolved
+      ? `Resolved to the employer posting (${resolution.note})`
+      : resolution.note,
+  };
+}
+
+/** Find or create the manual/discovery source a hand-imported job belongs to. */
+function ensureManualSource(store: JobOsStore, provider: string) {
+  const known = DISCOVERY_SOURCES.find((d) => d.id === provider);
+  const existing = store.sources.findBySource(provider, provider);
+  if (existing) return existing;
+  return store.sources.save({
+    name: known?.label ?? 'Manual import',
+    provider: provider as SourceConfigInput['provider'],
+    sourceKind: known ? 'discovery' : 'manual_import',
+    identifier: provider,
+    priority: SOURCE_PRIORITY.MANUAL,
+    notes: known?.rationale ?? 'Jobs imported by URL.',
+  });
+}
+
+/**
+ * Structured import bridge.
+ *
+ * Accepts `{ source, jobs: [...] }` from anywhere the user legitimately
+ * obtained results — the Indeed MCP connector through Claude, for example.
+ * JobOS never scrapes Indeed, and this path requires nothing: it is a plain
+ * JSON import that happens to have a convenient producer.
+ *
+ * Every field is validated, and any job whose URL resolves to an already
+ * supported employer ATS is deduplicated against the canonical posting.
+ */
+function importStructuredJobs(
+  payload: string,
+  context: IpcContext,
+): { added: number; skipped: number; errors: string[] } {
+  const { store, scorer, getWindow } = context;
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(payload);
+  } catch {
+    throw new AppError('VALIDATION', 'That is not valid JSON.');
+  }
+
+  const root = parsed as { source?: unknown; jobs?: unknown };
+  const sourceName = typeof root.source === 'string' ? root.source : 'manual_import';
+  const entries = Array.isArray(root.jobs) ? root.jobs : [];
+  if (entries.length === 0) {
+    throw new AppError('VALIDATION', 'No jobs found. Expected { "source": "...", "jobs": [...] }.');
+  }
+
+  const provider = sourceName === 'indeed' ? 'indeed_import' : 'indeed_import';
+  const source = ensureManualSource(store, provider);
+  const settings = store.settings.getAll();
+
+  let added = 0;
+  let skipped = 0;
+  const errors: string[] = [];
+
+  for (const entry of entries) {
+    const job = entry as Record<string, unknown>;
+    const title = typeof job.title === 'string' ? job.title.trim() : '';
+    const employerName =
+      typeof job.company === 'string'
+        ? job.company.trim()
+        : typeof job.employer === 'string'
+          ? job.employer.trim()
+          : '';
+    const url = typeof job.url === 'string' ? job.url : '';
+
+    if (!title || !employerName || !/^https?:\/\//i.test(url)) {
+      errors.push(`Skipped an entry missing a title, employer, or valid URL.`);
+      continue;
+    }
+
+    try {
+      // If the URL is already an employer ATS posting, say so through priority
+      // so the real posting wins when that board is scanned.
+      const ats = identifyAts(url);
+      const normalized = normalizeJob({
+        provider: 'indeed_import',
+        externalId: `import-${shortHash(url, 20)}`,
+        employerName,
+        sourceIdentifier: source.identifier,
+        title,
+        descriptionHtml: typeof job.description === 'string' ? job.description : null,
+        locationRaw: typeof job.location === 'string' ? job.location : null,
+        employmentTypeRaw: typeof job.employmentType === 'string' ? job.employmentType : null,
+        workplaceTypeRaw: typeof job.remote === 'string' ? job.remote : null,
+        structuredSalary: null,
+        postedAt: typeof job.postedAt === 'string' ? job.postedAt : null,
+        applyUrl: url,
+        sourceUrl: url,
+        metros: settings.metroAreas,
+        priority: ats ? SOURCE_PRIORITY.EMPLOYER_ATS : SOURCE_PRIORITY.MANUAL,
+        raw: job,
+      });
+
+      const employer = store.employers.resolve({ name: employerName });
+      const result = store.jobs.upsert(normalized, {
+        employerId: employer.id,
+        sourceConfigId: source.id,
+        sourcePriority: normalized.priority ?? SOURCE_PRIORITY.MANUAL,
+        metroIds: [
+          ...new Set(
+            normalized.locations.map((l) => l.metroId).filter((id): id is string => id !== null),
+          ),
+        ],
+      });
+      if (result.outcome === 'added') added++;
+      else skipped++;
+    } catch (err) {
+      errors.push(`${title}: ${err instanceof Error ? err.message : 'import failed'}`);
+    }
+  }
+
+  scorer.scoreAll();
+  sendEvent(getWindow(), 'jobs:changed', { reason: 'scan' });
+  return { added, skipped, errors };
+}
+
+function parseSourceJson(text: string): SourceConfigInput[] {
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
@@ -567,25 +900,28 @@ function parseCompanyJson(text: string): CompanySourceInput[] {
   }
   const entries = Array.isArray(parsed)
     ? parsed
-    : Array.isArray((parsed as { companies?: unknown })?.companies)
-      ? (parsed as { companies: unknown[] }).companies
-      : [];
+    : Array.isArray((parsed as { sources?: unknown })?.sources)
+      ? (parsed as { sources: unknown[] }).sources
+      : Array.isArray((parsed as { companies?: unknown })?.companies)
+        ? (parsed as { companies: unknown[] }).companies
+        : [];
   if (entries.length === 0)
-    throw new AppError('VALIDATION', 'No company entries found in that file');
+    throw new AppError('VALIDATION', 'No source entries found in that file');
 
   return entries
     .filter((e): e is Record<string, unknown> => typeof e === 'object' && e !== null)
-    .map(toCompanyInput)
-    .filter((e): e is CompanySourceInput => e !== null);
+    .map(toSourceInput)
+    .filter((e): e is SourceConfigInput => e !== null);
 }
 
-function parseCompanyCsv(text: string): CompanySourceInput[] {
+function parseSourceCsv(text: string): SourceConfigInput[] {
   const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0);
-  if (lines.length < 2)
+  if (lines.length < 2) {
     throw new AppError('VALIDATION', 'The CSV needs a header row and at least one entry');
+  }
 
   const header = splitCsvLine(lines[0]!).map((h) => h.trim().toLowerCase());
-  const rows: CompanySourceInput[] = [];
+  const rows: SourceConfigInput[] = [];
 
   for (const line of lines.slice(1)) {
     const cells = splitCsvLine(line);
@@ -599,7 +935,7 @@ function parseCompanyCsv(text: string): CompanySourceInput[] {
     if (typeof record.enabled === 'string') {
       record.enabled = record.enabled.toLowerCase() !== 'false';
     }
-    const entry = toCompanyInput(record);
+    const entry = toSourceInput(record);
     if (entry) rows.push(entry);
   }
 
@@ -607,15 +943,23 @@ function parseCompanyCsv(text: string): CompanySourceInput[] {
   return rows;
 }
 
-function toCompanyInput(record: Record<string, unknown>): CompanySourceInput | null {
+function toSourceInput(record: Record<string, unknown>): SourceConfigInput | null {
   const name = typeof record.name === 'string' ? record.name.trim() : '';
   const provider = typeof record.provider === 'string' ? record.provider.trim().toLowerCase() : '';
   const identifier = typeof record.identifier === 'string' ? record.identifier.trim() : '';
   if (!name || !identifier || !VALID_PROVIDERS.has(provider)) return null;
 
+  const kind =
+    typeof record.sourcekind === 'string' && record.sourcekind
+      ? (record.sourcekind as SourceKind)
+      : typeof record.sourceKind === 'string' && record.sourceKind
+        ? (record.sourceKind as SourceKind)
+        : providerKind(provider);
+
   return {
     name,
-    provider: provider as CompanySourceInput['provider'],
+    provider: provider as SourceConfigInput['provider'],
+    sourceKind: kind,
     identifier,
     markets: Array.isArray(record.markets)
       ? record.markets.filter((m): m is string => typeof m === 'string')

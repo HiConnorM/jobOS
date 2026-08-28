@@ -1,0 +1,74 @@
+{
+ "0-legal-notice": "Legal warning - Hey, thanks for using Remotive's API, we appreciate it! Please note that API documentation and access is granted so that developers can share our jobs further. Please do not submit Remotive jobs to third Party websites, including but not limited to: Jooble, Neuvoo, Google Jobs, LinkedIn Jobs. Please link back to the URL found on Remotive AND mention Remotive as a source in order to Remotive to get traffic from your listing. If you don't do that, we'll terminate your API access, sorry! Jobs displayed are delayed by 24 hours, the goal being that jobs are attributed to Remotive on various platforms. Displaying our jobs in order to collect signups/email addresses to show a listing constitutes a breach of our terms of services. We offer a private, paid-for API, please email us at hello(at)remotive(dot)io for more information (starting budget is $5k/mo). Please find out terms of services on https://remotive.com/api-documentation. Please note that there is absolutely no need to request Remotive Job data too frequently. Typically, you only need to GET Remotive job data through this API a couple of times a day (we advise max. 4 times a day). Our data is not changing much faster than that anyway. Note that excessive requests will be blocked. Many thanks (Rodolphe & the Remotive team!)",
+ "job-count": 3,
+ "jobs": [
+  {
+   "id": 2091100,
+   "url": "https://remotive.com/remote-jobs/software-development/senior-qa-engineer-2091100",
+   "title": "Senior QA Engineer",
+   "company_name": "Lemon.io",
+   "company_logo": "https://remotive.com/job/2091100/logo",
+   "category": "Software Development",
+   "tags": [
+    ".Net",
+    "android",
+    "C",
+    "C#",
+    "C++",
+    "data science",
+    "golang",
+    "ios"
+   ],
+   "job_type": "full_time",
+   "publication_date": "2026-08-26T13:10:58",
+   "candidate_required_location": "Europe",
+   "salary": "",
+   "description": "<p>Are you a talented QA looking for a remote job that lets you show your skills and get better compensation and career growth? Look no further than <a href=\"https://lemon.io/for-developers/?utm_source=remotive&amp;utm_medium=job_ad&amp;utm_campaign=supply_en_qa_client_aug_2026_job_ad\" rel=\"nofollow\" target=\"_self\">Lemon.io</a> - the marketplace that connects you with hand-picked startups in the US and Europe.</p><p><br></p><p>We are seeking a Senior QA Engineer for our client — for direct hire. The client is a B2B service provider based in Cyprus that specializes in building and managing technology and operational services for online businesses.</p><p><br></p><p>We are looking for a detail-oriented and proactive QA Engineer who is passionate about quality and thrives in a fast-paced development environment. You'll play a key role in ensuring our products meet the highest standards by working across both manual testing and automation. Experience with tools like BrowserStack, TestRail, and Playwright (or willingness to grow into them) will help you succeed in this role.</p><p><br></p><p>If you are a clear communicator who is proactive, takes ownership, collaborates well, and asks cl",
+   "company_logo_url": "https://remotive.com/job/2091100/logo"
+  },
+  {
+   "id": 2091099,
+   "url": "https://remotive.com/remote-jobs/devops/senior-devops-engineer-2091099",
+   "title": "Senior DevOps Engineer",
+   "company_name": "Lemon.io",
+   "company_logo": "https://remotive.com/job/2091099/logo",
+   "category": "Devops",
+   "tags": [
+    ".Net",
+    "android",
+    "AWS",
+    "azure",
+    "C",
+    "C#",
+    "C++",
+    "data science"
+   ],
+   "job_type": "full_time",
+   "publication_date": "2026-08-25T13:57:53",
+   "candidate_required_location": "LATAM, Europe, USA, Canada, APAC",
+   "salary": "",
+   "description": "<p>Are you a talented Senior DevOps looking for a remote job that lets you show your skills and get decent compensation? Look no further than <a href=\"https://lemon.io/for-developers/?utm_source=remotive&amp;utm_medium=job_ad&amp;utm_campaign=supply_en_devops_client_aug_2026_job_ad\" rel=\"nofollow\" target=\"_self\">Lemon.io</a> — the marketplace that connects you with hand-picked startups in the US and Europe.</p>\n<p> </p>\n<p> </p>\n<p>We currently have multiple DevOps openings open at once, each with a different setup, stack, and benefits. Check which one fits you:</p>\n<p> </p>\n<p>Direct hire for our client in the gambling industry. Relocation and visa assistance included. This role bridges infrastructure and application operations: you’ll keep environments reliable, redundant, and secure, investigate production issues, and support dev and QA teams with technical context.</p>\n<p>We're seeking a DevOps Engineer with strong Laravel and Nuxt experience to manage and improve our application infrastructure. This role bridges infrastructure and application operations — you'll keep environments reliable, redundant, and secure, investigate production issues, and support dev and QA teams with ",
+   "company_logo_url": "https://remotive.com/job/2091099/logo"
+  },
+  {
+   "id": 2091105,
+   "url": "https://remotive.com/remote-jobs/all-others/content-reviewer-english-us-2091105",
+   "title": "Content Reviewer - English US",
+   "company_name": "TELUS Digital",
+   "company_logo": "https://remotive.com/job/2091105/logo",
+   "category": "All others",
+   "tags": [
+    "android",
+    "ios",
+    "social media",
+    "AI/ML"
+   ],
+   "job_type": "part_time",
+   "publication_date": "2026-08-21T05:54:39",
+   "candidate_required_location": "USA",
+   "salary": "$14/hour",
+   "description": "<p>Our global AI Community is a vibrant network of more than one million contributors from</p>\n<p>diverse backgrounds who help customers collect, enhance, train, translate, and localize</p>\n<p>content to build better AI models. Become part of our growing community and contribute</p>\n<p>to the development of innovative AI technologies used by some of the world's largest</p>\n<p>brands.</p>\n<p>We are looking for an independent, flexible, remote opportunity where you can help</p>\n<p>improve AI-powered search technology from the comfort of your home? If you're</p>\n<p>curious, internet-savvy, and enjoy evaluating online content, this freelance project could</p>\n<p>be a great fit.</p>\n<p> </p>\n<div class=\"h3\">A Day in the Life of a Content Reviewer - US</div>\n<p>In this role, you will analyze and provide feedback on text, webpages, images, and other</p>\n<p>types of online content for leading search engines using a specialized online platform.</p>\n<p>By reviewing and rating search results for relevance and quality, you will help improve</p>\n<p>the overall search experience for millions of users around the world, including yourself.</p>\n<p>Join our global community and put your skills to wo",
+   "company_logo_url": "https://remotive.com/job/2091105/logo"
+  }
+ ]
+}

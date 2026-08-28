@@ -2,9 +2,10 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { NormalizedJob, JobMatch } from '@jobos/shared';
+import type { JobMatch, NormalizedJob, SourceConfig, SourceConfigInput } from '@jobos/shared';
 import { DEFAULT_METRO_AREAS } from '@jobos/shared';
 import { parseLocations } from '@jobos/matching';
+import type { UpsertContext } from './repositories/jobs.js';
 import { JobOsStore } from './store.js';
 
 const MIGRATIONS = new URL('../migrations', import.meta.url).pathname;
@@ -36,8 +37,8 @@ function job(overrides: Partial<NormalizedJob> = {}): NormalizedJob {
   return {
     provider: 'ashby',
     externalId: 'ext-1',
-    companyName: 'Example Corp',
-    companySlug: 'example',
+    employerName: 'Example Corp',
+    sourceIdentifier: 'example',
     title: 'Senior Backend Engineer',
     descriptionHtml: '<p>Build things</p>',
     descriptionText:
@@ -57,8 +58,37 @@ function job(overrides: Partial<NormalizedJob> = {}): NormalizedJob {
   };
 }
 
-function seedCompany(name = 'Example Corp', identifier = 'example') {
-  return store.companies.save({ name, provider: 'ashby', identifier });
+/**
+ * Seed an employer ATS source.
+ *
+ * Returns the shape `jobs.upsert` needs, since a job is now anchored to an
+ * employer and a source independently rather than to a single "company" row.
+ */
+function seedSource(
+  name = 'Example Corp',
+  identifier = 'example',
+  overrides: Partial<SourceConfigInput> = {},
+) {
+  const source = store.sources.save({
+    name,
+    provider: 'ashby',
+    sourceKind: 'employer_ats',
+    identifier,
+    ...overrides,
+  });
+  return source;
+}
+
+/** The upsert context for a source, resolving its employer on the way. */
+function ctx(source: SourceConfig, metroIds: string[] = [], employerName?: string): UpsertContext {
+  const employerId =
+    source.employerId ?? store.employers.resolve({ name: employerName ?? source.name }).id;
+  return {
+    employerId,
+    sourceConfigId: source.id,
+    sourcePriority: source.priority,
+    metroIds,
+  };
 }
 
 describe('migrations', () => {
@@ -76,9 +106,10 @@ describe('migrations', () => {
       'candidate_education',
       'resumes',
       'search_profiles',
-      'companies',
+      'employers',
+      'source_configs',
       'jobs',
-      'job_sources',
+      'job_source_occurrences',
       'job_matches',
       'applications',
       'application_events',
@@ -112,14 +143,14 @@ describe('migrations', () => {
   it('persists data across a close and reopen', () => {
     store.close();
     store = makeStore(true);
-    const company = seedCompany();
-    store.jobs.upsert(job(), { companyId: company.id, metroIds: ['columbus-oh'] });
+    const source = seedSource();
+    store.jobs.upsert(job(), ctx(source, ['columbus-oh']));
     const path = store.path;
     store.close();
 
     store = new JobOsStore({ path, migrationsDir: MIGRATIONS });
     expect(store.jobs.count()).toBe(1);
-    expect(store.companies.list()).toHaveLength(1);
+    expect(store.sources.list()).toHaveLength(1);
   });
 });
 
@@ -154,31 +185,31 @@ describe('settings', () => {
 
 describe('companies', () => {
   it('saves and lists sources', () => {
-    seedCompany();
-    expect(store.companies.list()).toHaveLength(1);
-    expect(store.companies.countEnabled()).toBe(1);
+    seedSource();
+    expect(store.sources.list()).toHaveLength(1);
+    expect(store.sources.countEnabled()).toBe(1);
   });
 
   it('treats provider + identifier as the identity of a source', () => {
-    seedCompany('Example Corp', 'example');
-    seedCompany('Example Corporation', 'example');
-    expect(store.companies.list()).toHaveLength(1);
-    expect(store.companies.list()[0]!.name).toBe('Example Corporation');
+    seedSource('Example Corp', 'example');
+    seedSource('Example Corporation', 'example');
+    expect(store.sources.list()).toHaveLength(1);
+    expect(store.sources.list()[0]!.name).toBe('Example Corporation');
   });
 
   it('skips existing entries on import rather than overwriting user edits', () => {
-    seedCompany('Example Corp', 'example');
-    const result = store.companies.importMany([
+    seedSource('Example Corp', 'example');
+    const result = store.sources.importMany([
       { name: 'Renamed', provider: 'ashby', identifier: 'example' },
       { name: 'Second', provider: 'lever', identifier: 'second' },
     ]);
     expect(result.added).toBe(1);
     expect(result.skipped).toBe(1);
-    expect(store.companies.findBySource('ashby', 'example')!.name).toBe('Example Corp');
+    expect(store.sources.findBySource('ashby', 'example')!.name).toBe('Example Corp');
   });
 
   it('reports malformed import rows without aborting the batch', () => {
-    const result = store.companies.importMany([
+    const result = store.sources.importMany([
       { name: '', provider: 'ashby', identifier: 'bad' },
       { name: 'Good', provider: 'lever', identifier: 'good' },
     ]);
@@ -187,75 +218,148 @@ describe('companies', () => {
   });
 
   it('records scan success and failure', () => {
-    const company = seedCompany();
-    store.companies.recordScanResult(company.id, { ok: false, jobCount: 0, error: 'HTTP 500' });
-    expect(store.companies.get(company.id)!.lastError).toBe('HTTP 500');
+    const source = seedSource();
+    store.sources.recordScanResult(source.id, { ok: false, jobCount: 0, error: 'HTTP 500' });
+    expect(store.sources.get(source.id)!.lastError).toBe('HTTP 500');
 
-    store.companies.recordScanResult(company.id, { ok: true, jobCount: 12, error: null });
-    const after = store.companies.get(company.id)!;
+    store.sources.recordScanResult(source.id, { ok: true, jobCount: 12, error: null });
+    const after = store.sources.get(source.id)!;
     expect(after.lastError).toBeNull();
     expect(after.lastJobCount).toBe(12);
     expect(after.lastSuccessAt).not.toBeNull();
   });
 
-  it('cascades job deletion when a company is removed', () => {
-    const company = seedCompany();
-    store.jobs.upsert(job(), { companyId: company.id, metroIds: [] });
+  it('removes jobs that only the deleted source vouched for', () => {
+    const source = seedSource();
+    store.jobs.upsert(job(), ctx(source, []));
     expect(store.jobs.count()).toBe(1);
-    store.companies.delete(company.id);
+    store.sources.delete(source.id);
     expect(store.jobs.count()).toBe(0);
+  });
+
+  it('keeps a job that another source still lists', () => {
+    const ashby = seedSource();
+    const remoteok = store.sources.save({
+      name: 'Remote OK',
+      provider: 'remoteok',
+      sourceKind: 'aggregate_api',
+      identifier: 'remoteok',
+    });
+
+    const first = store.jobs.upsert(job(), ctx(ashby, []));
+    store.jobs.upsert(
+      job({ provider: 'remoteok', externalId: 'rok-1', sourceUrl: 'https://remoteok.com/l/1' }),
+      ctx(remoteok, [], 'Example Corp'),
+    );
+    expect(store.jobs.count()).toBe(1);
+
+    store.sources.delete(ashby.id);
+
+    // The posting survives on Remote OK's occurrence alone.
+    expect(store.jobs.count()).toBe(1);
+    const detail = store.jobs.getDetail(first.jobId)!;
+    expect(detail.occurrences).toHaveLength(1);
+    expect(detail.occurrences[0]!.provider).toBe('remoteok');
   });
 });
 
 describe('job upsert and deduplication', () => {
   it('inserts a new job', () => {
-    const company = seedCompany();
-    const result = store.jobs.upsert(job(), { companyId: company.id, metroIds: ['columbus-oh'] });
+    const source = seedSource();
+    const result = store.jobs.upsert(job(), ctx(source, ['columbus-oh']));
     expect(result.outcome).toBe('added');
     expect(store.jobs.count()).toBe(1);
   });
 
   it('updates the same posting on a rescan rather than duplicating it', () => {
-    const company = seedCompany();
-    store.jobs.upsert(job(), { companyId: company.id, metroIds: [] });
-    const second = store.jobs.upsert(job({ title: 'Senior Backend Engineer (Updated)' }), {
-      companyId: company.id,
-      metroIds: [],
-    });
+    const source = seedSource();
+    store.jobs.upsert(job(), ctx(source, []));
+    const second = store.jobs.upsert(
+      job({ title: 'Senior Backend Engineer (Updated)' }),
+      ctx(source, []),
+    );
     expect(second.outcome).toBe('updated');
     expect(store.jobs.count()).toBe(1);
   });
 
   it('collapses the same role listed on a second board', () => {
-    const company = seedCompany();
-    const other = store.companies.save({
+    const source = seedSource();
+    const other = store.sources.save({
       name: 'Example Corp',
       provider: 'lever',
       identifier: 'example',
     });
 
-    const first = store.jobs.upsert(job(), { companyId: company.id, metroIds: [] });
+    const first = store.jobs.upsert(job(), ctx(source, []));
     const duplicate = store.jobs.upsert(
       job({
         provider: 'lever',
         externalId: 'lever-9',
         sourceUrl: 'https://jobs.lever.co/example/9',
       }),
-      { companyId: other.id, metroIds: [] },
+      ctx(other, [], other.name),
     );
 
     expect(duplicate.outcome).toBe('duplicate');
     expect(duplicate.jobId).toBe(first.jobId);
     expect(store.jobs.count()).toBe(1);
 
+    // Both occurrences are retained; the Ashby posting stays canonical because
+    // it was seen first and neither source outranks the other.
     const detail = store.jobs.getDetail(first.jobId)!;
-    expect(detail.duplicateSources).toHaveLength(1);
-    expect(detail.duplicateSources[0]!.provider).toBe('lever');
+    expect(detail.occurrences).toHaveLength(2);
+    expect(detail.canonicalSource!.provider).toBe('ashby');
+    expect(detail.occurrences.map((o) => o.provider)).toContain('lever');
+  });
+
+  /**
+   * The list query must carry provenance, not just the detail view: the queue
+   * shows which source a job came from and whether more than one reported it.
+   * These were silently absent from the SELECT once and defaulted to a
+   * plausible-looking `sourceCount` of 1.
+   */
+  it('reports provenance on list rows, not only in the detail view', () => {
+    const ashby = seedSource();
+    const remoteok = store.sources.save({
+      name: 'Remote OK',
+      provider: 'remoteok',
+      sourceKind: 'aggregate_api',
+      identifier: 'api',
+    });
+
+    const first = store.jobs.upsert(
+      job({
+        provider: 'remoteok',
+        externalId: 'remoteok-1',
+        applyUrl: 'https://remoteok.com/remote-jobs/1',
+        sourceUrl: 'https://remoteok.com/remote-jobs/1',
+      }),
+      ctx(remoteok, [], 'Example Corp'),
+    );
+    store.jobs.upsert(job(), ctx(ashby, []));
+
+    const item = store.jobs.query({ filter: {}, sort: 'fit', limit: 5, offset: 0 }).items[0]!;
+    expect(item.id).toBe(first.jobId);
+    expect(item.sourceCount).toBe(2);
+    expect(item.canonicalSourceName).toBe('Example Corp');
+    expect(item.discoveredViaName).toBe('Remote OK');
+    expect(item.opportunityClass).toBe('employment');
+  });
+
+  it('reports a single source as a count of one, with no discoveredVia noise', () => {
+    const source = seedSource();
+    store.jobs.upsert(job(), ctx(source, []));
+
+    const item = store.jobs.query({ filter: {}, sort: 'fit', limit: 5, offset: 0 }).items[0]!;
+    expect(item.sourceCount).toBe(1);
+    expect(item.canonicalSourceName).toBe('Example Corp');
+    // Suppressed when it matches the canonical source, which is the usual case.
+    expect(item.discoveredViaName).toBeNull();
   });
 
   it('keeps genuinely different roles separate', () => {
-    const company = seedCompany();
-    store.jobs.upsert(job(), { companyId: company.id, metroIds: [] });
+    const source = seedSource();
+    store.jobs.upsert(job(), ctx(source, []));
     store.jobs.upsert(
       job({
         externalId: 'ext-2',
@@ -263,14 +367,14 @@ describe('job upsert and deduplication', () => {
         descriptionText: 'Build React interfaces for our customer dashboard.',
         applyUrl: 'https://jobs.ashbyhq.com/example/ext-2/application',
       }),
-      { companyId: company.id, metroIds: [] },
+      ctx(source, []),
     );
     expect(store.jobs.count()).toBe(2);
   });
 
   it('keeps the same title in different cities separate', () => {
-    const company = seedCompany();
-    store.jobs.upsert(job(), { companyId: company.id, metroIds: ['columbus-oh'] });
+    const source = seedSource();
+    store.jobs.upsert(job(), ctx(source, ['columbus-oh']));
     store.jobs.upsert(
       job({
         externalId: 'ext-austin',
@@ -279,43 +383,43 @@ describe('job upsert and deduplication', () => {
         descriptionText: 'A different posting body for the Austin office and its own team.',
         applyUrl: 'https://jobs.ashbyhq.com/example/ext-austin/application',
       }),
-      { companyId: company.id, metroIds: [] },
+      ctx(source, []),
     );
     expect(store.jobs.count()).toBe(2);
   });
 
   it('closes jobs that vanish from a scanned source', () => {
-    const company = seedCompany();
-    store.jobs.upsert(job(), { companyId: company.id, metroIds: [] });
+    const source = seedSource();
+    store.jobs.upsert(job(), ctx(source, []));
     const later = new Date(Date.now() + 1000).toISOString();
-    const closed = store.jobs.closeMissing([company.id], later);
+    const closed = store.jobs.closeMissing([source.id], later);
     expect(closed).toBe(1);
     expect(store.jobs.count(true)).toBe(0);
     expect(store.jobs.count()).toBe(1);
   });
 
   it('does not close jobs from companies that were not scanned', () => {
-    const company = seedCompany();
-    store.jobs.upsert(job(), { companyId: company.id, metroIds: [] });
+    const source = seedSource();
+    store.jobs.upsert(job(), ctx(source, []));
     const later = new Date(Date.now() + 1000).toISOString();
     expect(store.jobs.closeMissing([], later)).toBe(0);
     expect(store.jobs.count(true)).toBe(1);
   });
 
   it('reactivates a job that reappears', () => {
-    const company = seedCompany();
-    store.jobs.upsert(job(), { companyId: company.id, metroIds: [] });
-    store.jobs.closeMissing([company.id], new Date(Date.now() + 1000).toISOString());
+    const source = seedSource();
+    store.jobs.upsert(job(), ctx(source, []));
+    store.jobs.closeMissing([source.id], new Date(Date.now() + 1000).toISOString());
     expect(store.jobs.count(true)).toBe(0);
 
-    store.jobs.upsert(job(), { companyId: company.id, metroIds: [] });
+    store.jobs.upsert(job(), ctx(source, []));
     expect(store.jobs.count(true)).toBe(1);
   });
 });
 
 describe('job queries', () => {
   function seedScoredJobs() {
-    const company = seedCompany();
+    const source = seedSource();
     const specs = [
       {
         id: 'a',
@@ -375,11 +479,11 @@ describe('job queries', () => {
               }
             : null,
         }),
-        { companyId: company.id, metroIds: spec.metro },
+        ctx(source, spec.metro),
       );
       store.matches.upsert(makeMatch(result.jobId, spec.score, spec.tier));
     }
-    return company;
+    return source;
   }
 
   function makeMatch(jobId: number, score: number, tier: string): JobMatch {
@@ -510,7 +614,7 @@ describe('job queries', () => {
     expect(titles).not.toContain('Full Stack Engineer');
   });
 
-  it('searches title, company, and description safely', () => {
+  it('searches title, employer, and description safely', () => {
     seedScoredJobs();
     expect(
       store.jobs.query({ filter: { search: 'Platform' }, sort: 'fit', limit: 10, offset: 0 }).items,
@@ -585,7 +689,7 @@ describe('job queries', () => {
   });
 
   it('leads the location label with a US location when there is one', () => {
-    const company = seedCompany();
+    const source = seedSource();
     const result = store.jobs.upsert(
       job({
         externalId: 'multi',
@@ -594,7 +698,7 @@ describe('job queries', () => {
         locations: parseLocations('Asia; Remote (US)', DEFAULT_METRO_AREAS),
         remoteType: 'remote',
       }),
-      { companyId: company.id, metroIds: [] },
+      ctx(source, []),
     );
     const detail = store.jobs.getDetail(result.jobId)!;
     expect(detail.locationLabel).toBe('Remote (US) +1');
@@ -603,8 +707,8 @@ describe('job queries', () => {
 
 describe('applications', () => {
   function seedJob(): number {
-    const company = seedCompany();
-    return store.jobs.upsert(job(), { companyId: company.id, metroIds: [] }).jobId;
+    const source = seedSource();
+    return store.jobs.upsert(job(), ctx(source, [])).jobId;
   }
 
   it('records a status change and its event', () => {
@@ -673,8 +777,8 @@ describe('applications', () => {
 
 describe('feedback', () => {
   it('stores and merges partial updates', () => {
-    const company = seedCompany();
-    const jobId = store.jobs.upsert(job(), { companyId: company.id, metroIds: [] }).jobId;
+    const source = seedSource();
+    const jobId = store.jobs.upsert(job(), ctx(source, [])).jobId;
 
     store.feedback.save({ jobId, sentiment: 'dislike', skipReason: 'Too senior' });
     store.feedback.save({ jobId, scoreAdjustment: -10 });
@@ -887,8 +991,8 @@ describe('scan runs', () => {
       durationMs: 1234,
       results: [
         {
-          companyId: 1,
-          companyName: 'A',
+          sourceId: 1,
+          sourceName: 'A',
           provider: 'ashby',
           ok: true,
           fetched: 30,

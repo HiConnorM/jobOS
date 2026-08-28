@@ -158,29 +158,62 @@ export const searchProfiles = sqliteTable('search_profiles', {
   createdAt: text('created_at').notNull().default(now),
 });
 
-export const companies = sqliteTable(
-  'companies',
+/** Who is hiring, independent of where their jobs were found. */
+export const employers = sqliteTable(
+  'employers',
   {
     id: integer('id').primaryKey({ autoIncrement: true }),
-    name: text('name').notNull(),
-    provider: text('provider').notNull(),
-    identifier: text('identifier').notNull(),
-    markets: text('markets').notNull().default('[]'),
-    industry: text('industry'),
+    normalizedName: text('normalized_name').notNull(),
+    displayName: text('display_name').notNull(),
+    domain: text('domain'),
     careerPageUrl: text('career_page_url'),
-    enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
-    lastScanAt: text('last_scan_at'),
-    lastSuccessAt: text('last_success_at'),
-    lastError: text('last_error'),
-    lastJobCount: integer('last_job_count'),
+    industry: text('industry'),
     notes: text('notes'),
     createdAt: text('created_at').notNull().default(now),
   },
   (table) => ({
-    // One registry entry per board: re-importing a registry must not duplicate.
-    sourceUnique: uniqueIndex('idx_companies_source').on(table.provider, table.identifier),
-    enabledIdx: index('idx_companies_enabled').on(table.enabled),
-    nameIdx: index('idx_companies_name').on(table.name),
+    normalizedUnique: uniqueIndex('idx_employers_normalized').on(table.normalizedName),
+    domainIdx: index('idx_employers_domain').on(table.domain),
+  }),
+);
+
+/**
+ * A configured source being scanned.
+ *
+ * `employerId` is set only for `employer_ats` sources, which belong to exactly
+ * one company. An aggregate board leaves it null — its jobs carry their own
+ * employers.
+ */
+export const sourceConfigs = sqliteTable(
+  'source_configs',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    name: text('name').notNull(),
+    provider: text('provider').notNull(),
+    sourceKind: text('source_kind').notNull().default('employer_ats'),
+    identifier: text('identifier').notNull(),
+    employerId: integer('employer_id').references(() => employers.id, { onDelete: 'cascade' }),
+    enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
+    priority: integer('priority').notNull().default(70),
+    scanInterval: text('scan_interval'),
+    minScanIntervalMinutes: integer('min_scan_interval_minutes'),
+    attributionText: text('attribution_text'),
+    attributionUrl: text('attribution_url'),
+    markets: text('markets').notNull().default('[]'),
+    config: text('config').notNull().default('{}'),
+    requiresApiKey: integer('requires_api_key', { mode: 'boolean' }).notNull().default(false),
+    notes: text('notes'),
+    lastScanAt: text('last_scan_at'),
+    lastSuccessAt: text('last_success_at'),
+    lastError: text('last_error'),
+    lastJobCount: integer('last_job_count'),
+    createdAt: text('created_at').notNull().default(now),
+  },
+  (table) => ({
+    sourceUnique: uniqueIndex('idx_source_configs_source').on(table.provider, table.identifier),
+    enabledIdx: index('idx_source_configs_enabled').on(table.enabled),
+    kindIdx: index('idx_source_configs_kind').on(table.sourceKind),
+    employerIdx: index('idx_source_configs_employer').on(table.employerId),
   }),
 );
 
@@ -190,10 +223,11 @@ export const jobs = sqliteTable(
     id: integer('id').primaryKey({ autoIncrement: true }),
     provider: text('provider').notNull(),
     externalId: text('external_id').notNull(),
-    companyId: integer('company_id')
+    employerId: integer('employer_id')
       .notNull()
-      .references(() => companies.id, { onDelete: 'cascade' }),
-    companyName: text('company_name').notNull(),
+      .references(() => employers.id, { onDelete: 'cascade' }),
+    employerName: text('employer_name').notNull(),
+    employerDomain: text('employer_domain'),
     title: text('title').notNull(),
     normalizedTitle: text('normalized_title').notNull(),
     descriptionHtml: text('description_html'),
@@ -224,12 +258,22 @@ export const jobs = sqliteTable(
     isActive: integer('is_active', { mode: 'boolean' }).notNull().default(true),
     closedAt: text('closed_at'),
     isHidden: integer('is_hidden', { mode: 'boolean' }).notNull().default(false),
+    /** Which source currently supplies the canonical data for this job. */
+    canonicalSourceId: integer('canonical_source_id'),
+    /** Cached priority of that source, so promotion is a single comparison. */
+    canonicalPriority: integer('canonical_priority').notNull().default(70),
+    /** The source that found this job first, retained even after promotion. */
+    discoveredViaSourceId: integer('discovered_via_source_id'),
+    opportunityClass: text('opportunity_class').notNull().default('employment'),
+    tags: text('tags').notNull().default('[]'),
   },
   (table) => ({
     sourceUnique: uniqueIndex('idx_jobs_source').on(table.provider, table.externalId),
+    employerIdx: index('idx_jobs_employer').on(table.employerId),
+    canonicalSourceIdx: index('idx_jobs_canonical_source').on(table.canonicalSourceId),
+    opportunityIdx: index('idx_jobs_opportunity_class').on(table.opportunityClass),
     dedupeIdx: index('idx_jobs_dedupe').on(table.dedupeKey),
     contentIdx: index('idx_jobs_content_hash').on(table.contentHash),
-    companyIdx: index('idx_jobs_company').on(table.companyId),
     activeIdx: index('idx_jobs_active').on(table.isActive),
     postedIdx: index('idx_jobs_posted').on(table.postedAt),
     firstSeenIdx: index('idx_jobs_first_seen').on(table.firstSeenAt),
@@ -244,8 +288,15 @@ export const jobs = sqliteTable(
  * Additional source records that resolved to the same canonical job. Keeps the
  * provenance of a de-duplicated posting without showing it twice.
  */
-export const jobSources = sqliteTable(
-  'job_sources',
+/**
+ * Every source that has reported a given job, including the canonical one.
+ *
+ * Holding all occurrences — not just duplicates — is what makes per-source
+ * analytics possible: how many jobs a board contributed, how many were unique
+ * to it, and how many it lost to a higher-priority employer posting.
+ */
+export const jobSourceOccurrences = sqliteTable(
+  'job_source_occurrences',
   {
     id: integer('id').primaryKey({ autoIncrement: true }),
     jobId: integer('job_id')
@@ -253,16 +304,23 @@ export const jobSources = sqliteTable(
       .references(() => jobs.id, { onDelete: 'cascade' }),
     provider: text('provider').notNull(),
     externalId: text('external_id').notNull(),
-    companyId: integer('company_id').references(() => companies.id, { onDelete: 'cascade' }),
-    companyName: text('company_name').notNull().default(''),
+    sourceConfigId: integer('source_config_id').references(() => sourceConfigs.id, {
+      onDelete: 'cascade',
+    }),
+    employerNameAtSource: text('employer_name_at_source').notNull().default(''),
     sourceUrl: text('source_url').notNull(),
     applyUrl: text('apply_url').notNull(),
+    priority: integer('priority').notNull().default(70),
+    isCanonical: integer('is_canonical', { mode: 'boolean' }).notNull().default(false),
+    titleAtSource: text('title_at_source'),
     firstSeenAt: text('first_seen_at').notNull().default(now),
     lastSeenAt: text('last_seen_at').notNull().default(now),
   },
   (table) => ({
     jobIdx: index('idx_job_sources_job').on(table.jobId),
     sourceUnique: uniqueIndex('idx_job_sources_source').on(table.provider, table.externalId),
+    configIdx: index('idx_job_source_occurrences_config').on(table.sourceConfigId),
+    canonicalIdx: index('idx_job_source_occurrences_canonical').on(table.isCanonical),
   }),
 );
 
@@ -390,6 +448,7 @@ export const scanRuns = sqliteTable(
     jobsAdded: integer('jobs_added').notNull().default(0),
     jobsUpdated: integer('jobs_updated').notNull().default(0),
     jobsClosed: integer('jobs_closed').notNull().default(0),
+    jobsPromoted: integer('jobs_promoted').notNull().default(0),
     durationMs: integer('duration_ms'),
     results: text('results').notNull().default('[]'),
   },

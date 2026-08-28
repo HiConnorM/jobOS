@@ -1,4 +1,4 @@
-import { formatPercent } from '@jobos/shared';
+import { SOURCE_KIND_LABELS, formatPercent } from '@jobos/shared';
 import { Badge, Card, Callout, EmptyState, SectionTitle, Stat } from '@jobos/ui';
 import { useApp } from '../context.js';
 import { useQuery } from '../hooks/useIpc.js';
@@ -21,6 +21,7 @@ export function AnalyticsScreen() {
     { deps: [dataVersion] },
   );
   const metros = useQuery('analytics:metros', { minScore: 70 }, { deps: [dataVersion] });
+  const sources = useQuery('analytics:sources', undefined, { deps: [dataVersion] });
 
   if (overview.loading && !overview.data) {
     return (
@@ -194,6 +195,121 @@ export function AnalyticsScreen() {
               </section>
             </>
           )}
+
+          {/*
+            Source performance answers the question the Sources screen cannot:
+            not "did it fetch?" but "was it worth having?". A source with a high
+            duplicate rate and no unique finds is one to turn off, and one whose
+            jobs keep being promoted away is doing useful discovery even though
+            it owns none of the final records.
+          */}
+          <section>
+            <SectionTitle>Source performance</SectionTitle>
+            {sources.loading && !sources.data ? (
+              <LoadingBlock />
+            ) : (sources.data ?? []).length === 0 ? (
+              <Card>
+                <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)' }}>
+                  No sources have been scanned yet.
+                </div>
+              </Card>
+            ) : (
+              <Card padding="0">
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns:
+                      'minmax(160px, 2fr) 64px repeat(5, minmax(58px, 1fr)) minmax(70px, 1fr)',
+                    gap: 'var(--space-2)',
+                    padding: 'var(--space-2) var(--space-4)',
+                    borderBottom: '1px solid var(--border-subtle)',
+                    fontSize: 'var(--text-2xs)',
+                    textTransform: 'uppercase',
+                    letterSpacing: 0.5,
+                    color: 'var(--text-tertiary)',
+                  }}
+                >
+                  <span>Source</span>
+                  <span style={{ textAlign: 'right' }} title="Provenance priority">
+                    Pri
+                  </span>
+                  <span style={{ textAlign: 'right' }} title="Postings reported">
+                    Found
+                  </span>
+                  <span style={{ textAlign: 'right' }} title="Jobs no other source reported">
+                    Unique
+                  </span>
+                  <span style={{ textAlign: 'right' }} title="Also reported elsewhere">
+                    Dupes
+                  </span>
+                  <span
+                    style={{ textAlign: 'right' }}
+                    title="Jobs where this source supplies the record shown"
+                  >
+                    Canon
+                  </span>
+                  <span style={{ textAlign: 'right' }} title="Matches scoring 80 or above">
+                    High fit
+                  </span>
+                  <span style={{ textAlign: 'right' }} title="Applications sent from this source">
+                    Applied
+                  </span>
+                </div>
+
+                {(sources.data ?? []).map((source, index) => (
+                  <div
+                    key={source.sourceId}
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns:
+                        'minmax(160px, 2fr) 64px repeat(5, minmax(58px, 1fr)) minmax(70px, 1fr)',
+                      gap: 'var(--space-2)',
+                      alignItems: 'center',
+                      padding: 'var(--space-3) var(--space-4)',
+                      borderTop: index === 0 ? 'none' : '1px solid var(--border-subtle)',
+                      opacity: source.enabled ? 1 : 0.55,
+                      fontSize: 'var(--text-sm)',
+                    }}
+                  >
+                    <div style={{ minWidth: 0 }}>
+                      <div
+                        style={{
+                          fontWeight: 500,
+                          whiteSpace: 'nowrap',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                        }}
+                        title={source.name}
+                      >
+                        {source.name}
+                      </div>
+                      <div style={{ fontSize: 'var(--text-2xs)', color: 'var(--text-tertiary)' }}>
+                        {SOURCE_KIND_LABELS[source.sourceKind]}
+                        {source.promotedAway > 0 ? ` · ${source.promotedAway} promoted away` : ''}
+                        {source.lastError ? ' · failing' : ''}
+                      </div>
+                    </div>
+
+                    <div style={{ textAlign: 'right' }}>
+                      <Badge tone={source.priority >= 90 ? 'success' : 'neutral'} mono>
+                        {source.priority}
+                      </Badge>
+                    </div>
+
+                    <Number value={source.fetched} />
+                    <Number value={source.unique} emphasis={source.unique > 0} />
+                    <Number
+                      value={source.duplicates}
+                      hint={source.fetched > 0 ? formatPercent(source.duplicateRate) : undefined}
+                    />
+                    <Number value={source.canonical} />
+                    <Number value={source.highFit} emphasis={source.highFit > 0} />
+                    <Number value={source.applications} />
+                  </div>
+                ))}
+              </Card>
+            )}
+          </section>
 
           {/* Missing skills works from discovered jobs, so it is useful before
               any application has been sent. */}
@@ -426,5 +542,32 @@ function RateTable({
         </div>
       ))}
     </>
+  );
+}
+
+/** One right-aligned figure in the source-performance table. */
+function Number({
+  value,
+  emphasis = false,
+  hint,
+}: {
+  value: number;
+  emphasis?: boolean;
+  hint?: string;
+}) {
+  return (
+    <div style={{ textAlign: 'right', fontFamily: 'var(--font-mono)' }}>
+      <span
+        style={{
+          fontWeight: emphasis ? 600 : 400,
+          color: value === 0 ? 'var(--text-tertiary)' : 'var(--text-primary)',
+        }}
+      >
+        {value}
+      </span>
+      {hint ? (
+        <span style={{ fontSize: 'var(--text-2xs)', color: 'var(--text-tertiary)' }}> {hint}</span>
+      ) : null}
+    </div>
   );
 }

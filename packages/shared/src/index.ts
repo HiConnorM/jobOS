@@ -6,6 +6,7 @@
  * instead — they are main-process concerns, and keeping them out of this entry
  * is what lets the renderer share the same types and labels.
  */
+export * from './types/source.js';
 export * from './types/job.js';
 export * from './types/candidate.js';
 export * from './types/matching.js';

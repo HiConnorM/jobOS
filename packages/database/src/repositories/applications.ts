@@ -155,11 +155,12 @@ export class ApplicationRepository {
       : sql``;
 
     const rows = this.db.all<ApplicationJoinRow>(sql`
-      SELECT a.*, j.title AS jobTitle, j.company_name AS jobCompany,
+      SELECT a.*, j.title AS jobTitle, e.display_name AS jobCompany,
              j.apply_url AS jobApplyUrl, j.location_raw AS jobLocation,
              m.score AS jobScore
       FROM applications a
       JOIN jobs j ON j.id = a.job_id
+      JOIN employers e ON e.id = j.employer_id
       LEFT JOIN job_matches m ON m.job_id = j.id
       WHERE 1 = 1 ${statusFilter}
       ORDER BY a.last_status_change_at DESC
@@ -227,7 +228,7 @@ export class ApplicationRepository {
 
   allForExport(): Record<string, unknown>[] {
     return this.db.all<Record<string, unknown>>(sql`
-      SELECT a.id, j.company_name AS company, j.title, a.status,
+      SELECT a.id, e.display_name AS company, j.title, a.status,
              a.applied_at AS appliedAt, a.resume_variant AS resumeVariant,
              a.outcome, a.notes, m.score, m.primary_role_family AS roleFamily,
              j.remote_type AS remote, j.location_raw AS location,
@@ -235,6 +236,7 @@ export class ApplicationRepository {
              j.apply_url AS applyUrl, a.created_at AS createdAt
       FROM applications a
       JOIN jobs j ON j.id = a.job_id
+      JOIN employers e ON e.id = j.employer_id
       LEFT JOIN job_matches m ON m.job_id = j.id
       ORDER BY a.created_at DESC
     `);

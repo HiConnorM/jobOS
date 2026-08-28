@@ -143,23 +143,48 @@ export function runMigrations(raw: Database.Database, migrationsDir: string): st
     .sort();
 
   const newlyApplied: string[] = [];
-  for (const file of files) {
-    if (applied.has(file)) continue;
-    const sqlText = readFileSync(join(migrationsDir, file), 'utf8');
-    // drizzle-kit separates statements with this marker.
-    const statements = sqlText
-      .split('--> statement-breakpoint')
-      .map((s) => s.trim())
-      .filter(Boolean);
+  const pending = files.filter((file) => !applied.has(file));
+  if (pending.length === 0) return newlyApplied;
 
-    const apply = raw.transaction(() => {
-      for (const statement of statements) {
-        raw.exec(statement);
-      }
-      raw.prepare('INSERT INTO schema_migrations (name) VALUES (?)').run(file);
-    });
-    apply();
-    newlyApplied.push(file);
+  // SQLite's documented procedure for schema changes: foreign keys off outside
+  // the transaction, integrity checked inside it, then restored.
+  //
+  // This is not optional. With foreign keys ON, dropping a parent table runs an
+  // implicit delete that cascades — `DROP TABLE companies` would silently take
+  // every job, application, and match with it. A migration must be able to
+  // replace a table without destroying its children.
+  const foreignKeysWereOn = raw.pragma('foreign_keys', { simple: true }) === 1;
+  if (foreignKeysWereOn) raw.pragma('foreign_keys = OFF');
+
+  try {
+    for (const file of pending) {
+      const sqlText = readFileSync(join(migrationsDir, file), 'utf8');
+      // drizzle-kit separates statements with this marker.
+      const statements = sqlText
+        .split('--> statement-breakpoint')
+        .map((s) => s.trim())
+        .filter(Boolean);
+
+      const apply = raw.transaction(() => {
+        for (const statement of statements) {
+          raw.exec(statement);
+        }
+
+        // Refuse to record a migration that left dangling references behind.
+        const violations = raw.pragma('foreign_key_check') as unknown[];
+        if (violations.length > 0) {
+          throw new Error(
+            `Migration ${file} left ${violations.length} foreign-key violation(s); rolled back.`,
+          );
+        }
+
+        raw.prepare('INSERT INTO schema_migrations (name) VALUES (?)').run(file);
+      });
+      apply();
+      newlyApplied.push(file);
+    }
+  } finally {
+    if (foreignKeysWereOn) raw.pragma('foreign_keys = ON');
   }
 
   return newlyApplied;

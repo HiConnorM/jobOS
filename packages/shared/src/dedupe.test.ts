@@ -6,7 +6,7 @@ import { parseLocations } from '@jobos/matching';
 const metros = DEFAULT_METRO_AREAS;
 
 const base = {
-  companyName: 'Example Corp',
+  employerName: 'Example Corp',
   title: 'Senior Backend Engineer',
   descriptionText: 'We build distributed systems in TypeScript on Node.js with PostgreSQL.',
   locations: parseLocations('Columbus, OH', metros),
@@ -25,7 +25,7 @@ describe('dedupeKey', () => {
   });
 
   it('treats different companies as different jobs', () => {
-    expect(dedupeKey({ ...base, companyName: 'Other Corp' })).not.toBe(dedupeKey(base));
+    expect(dedupeKey({ ...base, employerName: 'Other Corp' })).not.toBe(dedupeKey(base));
   });
 
   it('treats the same title in a different city as a different job', () => {

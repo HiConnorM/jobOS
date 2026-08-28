@@ -88,15 +88,30 @@ function buildScanner(routes: RouteMap, calls: string[] = []): Scanner {
   });
 }
 
-function seedCompanies(): void {
-  store.companies.save({ name: 'Ashby Co', provider: 'ashby', identifier: 'ashbyco' });
-  store.companies.save({ name: 'Lever Co', provider: 'lever', identifier: 'leverco' });
-  store.companies.save({ name: 'Greenhouse Co', provider: 'greenhouse', identifier: 'ghco' });
+function seedSources(): void {
+  store.sources.save({
+    name: 'Ashby Co',
+    provider: 'ashby',
+    sourceKind: 'employer_ats',
+    identifier: 'ashbyco',
+  });
+  store.sources.save({
+    name: 'Lever Co',
+    provider: 'lever',
+    sourceKind: 'employer_ats',
+    identifier: 'leverco',
+  });
+  store.sources.save({
+    name: 'Greenhouse Co',
+    provider: 'greenhouse',
+    sourceKind: 'employer_ats',
+    identifier: 'ghco',
+  });
 }
 
 describe('scan pipeline', () => {
   it('fetches, normalises, stores, and scores in one pass', async () => {
-    seedCompanies();
+    seedSources();
     const scanner = buildScanner({
       'posting-api/job-board': json(fixture('ashby')),
       'api.lever.co': json(fixture('lever')),
@@ -126,7 +141,7 @@ describe('scan pipeline', () => {
   });
 
   it('carries on when one source fails, and records why', async () => {
-    seedCompanies();
+    seedSources();
     const scanner = buildScanner({
       'posting-api/job-board': json(fixture('ashby')),
       'api.lever.co': httpStatus(500),
@@ -140,17 +155,17 @@ describe('scan pipeline', () => {
     expect(summary.sourcesFailed).toBe(1);
 
     const failure = summary.results.find((r) => !r.ok)!;
-    expect(failure.companyName).toBe('Lever Co');
+    expect(failure.sourceName).toBe('Lever Co');
     expect(failure.error).toMatch(/500/);
 
     // The failure is recorded against that company, and the others still stored jobs.
-    const lever = store.companies.findBySource('lever', 'leverco')!;
+    const lever = store.sources.findBySource('lever', 'leverco')!;
     expect(lever.lastError).toMatch(/500/);
     expect(store.jobs.count()).toBeGreaterThan(0);
   });
 
   it('survives a source that throws a network error', async () => {
-    seedCompanies();
+    seedSources();
     const scanner = buildScanner({
       'posting-api/job-board': json(fixture('ashby')),
       'api.lever.co': networkError(),
@@ -163,7 +178,7 @@ describe('scan pipeline', () => {
   });
 
   it('is idempotent — a second scan updates rather than duplicating', async () => {
-    seedCompanies();
+    seedSources();
     const routes: RouteMap = {
       'posting-api/job-board': json(fixture('ashby')),
       'api.lever.co': json(fixture('lever')),
@@ -181,7 +196,12 @@ describe('scan pipeline', () => {
   });
 
   it('closes postings that disappear from a source that answered', async () => {
-    store.companies.save({ name: 'Ashby Co', provider: 'ashby', identifier: 'ashbyco' });
+    store.sources.save({
+      name: 'Ashby Co',
+      provider: 'ashby',
+      sourceKind: 'employer_ats',
+      identifier: 'ashbyco',
+    });
 
     const full = fixture('ashby') as { jobs: unknown[] };
     await buildScanner({ 'posting-api/job-board': json(full) }).run();
@@ -197,7 +217,12 @@ describe('scan pipeline', () => {
   });
 
   it("does not close a failing source's jobs", async () => {
-    store.companies.save({ name: 'Ashby Co', provider: 'ashby', identifier: 'ashbyco' });
+    store.sources.save({
+      name: 'Ashby Co',
+      provider: 'ashby',
+      sourceKind: 'employer_ats',
+      identifier: 'ashbyco',
+    });
 
     await buildScanner({ 'posting-api/job-board': json(fixture('ashby')) }).run();
     const active = store.jobs.count(true);
@@ -209,8 +234,18 @@ describe('scan pipeline', () => {
   });
 
   it('collapses the same role listed on two boards', async () => {
-    store.companies.save({ name: 'Dual Co', provider: 'ashby', identifier: 'dual' });
-    store.companies.save({ name: 'Dual Co', provider: 'lever', identifier: 'dual' });
+    store.sources.save({
+      name: 'Dual Co',
+      provider: 'ashby',
+      sourceKind: 'employer_ats',
+      identifier: 'dual',
+    });
+    store.sources.save({
+      name: 'Dual Co',
+      provider: 'lever',
+      sourceKind: 'employer_ats',
+      identifier: 'dual',
+    });
 
     const shared = {
       title: 'Senior Backend Engineer',
@@ -250,11 +285,13 @@ describe('scan pipeline', () => {
 
     const job = store.jobs.query({ filter: {}, sort: 'fit', limit: 1, offset: 0 }).items[0]!;
     const detail = store.jobs.getDetail(job.id)!;
-    expect(detail.duplicateSources).toHaveLength(1);
+    // Both boards are recorded; only one of them owns the canonical record.
+    expect(detail.occurrences).toHaveLength(2);
+    expect(detail.occurrences.filter((o) => o.isCanonical)).toHaveLength(1);
   });
 
   it('refuses to run two scans at once', async () => {
-    seedCompanies();
+    seedSources();
     const scanner = buildScanner({
       'posting-api/job-board': json(fixture('ashby')),
       'api.lever.co': json(fixture('lever')),
@@ -268,13 +305,13 @@ describe('scan pipeline', () => {
 
   it('reports a clear error when nothing is enabled', async () => {
     const scanner = buildScanner({});
-    await expect(scanner.run()).rejects.toThrow(/no enabled company sources/i);
+    await expect(scanner.run()).rejects.toThrow(/no sources are due/i);
   });
 
   it('scans a single company on request', async () => {
-    seedCompanies();
+    seedSources();
     const calls: string[] = [];
-    const ashby = store.companies.findBySource('ashby', 'ashbyco')!;
+    const ashby = store.sources.findBySource('ashby', 'ashbyco')!;
 
     await buildScanner(
       {
@@ -283,13 +320,13 @@ describe('scan pipeline', () => {
         'boards-api.greenhouse.io': json(fixture('greenhouse')),
       },
       calls,
-    ).run({ companyIds: [ashby.id] });
+    ).run({ sourceIds: [ashby.id] });
 
     expect(calls.every((url) => url.includes('ashbyhq'))).toBe(true);
   });
 
   it('records the run in scan history', async () => {
-    seedCompanies();
+    seedSources();
     await buildScanner({
       'posting-api/job-board': json(fixture('ashby')),
       'api.lever.co': json(fixture('lever')),
@@ -304,7 +341,7 @@ describe('scan pipeline', () => {
   });
 
   it('emits progress through to completion', async () => {
-    seedCompanies();
+    seedSources();
     const phases: string[] = [];
     const scorer = new JobScorer({ store, logger });
     const scanner = new Scanner({
@@ -332,7 +369,12 @@ describe('scan pipeline', () => {
   it('stores jobs even with no candidate profile, just unscored', async () => {
     // A fresh install discovers jobs before a resume is imported.
     store.raw.prepare('DELETE FROM candidate_profiles').run();
-    store.companies.save({ name: 'Ashby Co', provider: 'ashby', identifier: 'ashbyco' });
+    store.sources.save({
+      name: 'Ashby Co',
+      provider: 'ashby',
+      sourceKind: 'employer_ats',
+      identifier: 'ashbyco',
+    });
 
     const summary = await buildScanner({ 'posting-api/job-board': json(fixture('ashby')) }).run();
 
@@ -374,7 +416,12 @@ describe('testSource', () => {
 
 describe('rescoring', () => {
   it('re-scores every stored job when the profile changes', async () => {
-    store.companies.save({ name: 'Ashby Co', provider: 'ashby', identifier: 'ashbyco' });
+    store.sources.save({
+      name: 'Ashby Co',
+      provider: 'ashby',
+      sourceKind: 'employer_ats',
+      identifier: 'ashbyco',
+    });
     await buildScanner({ 'posting-api/job-board': json(fixture('ashby')) }).run();
 
     const before = store.jobs.query({ filter: {}, sort: 'fit', limit: 1, offset: 0 }).items[0]!;

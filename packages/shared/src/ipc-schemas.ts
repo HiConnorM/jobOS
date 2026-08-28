@@ -1,6 +1,5 @@
 import { z } from 'zod';
 import type { IpcChannel } from './ipc.js';
-import { ATS_PROVIDERS } from './types/job.js';
 import { APPLICATION_STATUS_ORDER } from './types/application.js';
 import { RESUME_VARIANTS } from './types/candidate.js';
 
@@ -13,7 +12,6 @@ import { RESUME_VARIANTS } from './types/candidate.js';
  * acting on it rather than trusting the TypeScript types alone.
  */
 
-const providerEnum = z.enum(ATS_PROVIDERS as unknown as [string, ...string[]]);
 const statusEnum = z.enum(APPLICATION_STATUS_ORDER as unknown as [string, ...string[]]);
 const variantEnum = z.enum(RESUME_VARIANTS as unknown as [string, ...string[]]);
 const id = z.number().int().positive();
@@ -104,7 +102,9 @@ const jobFilterSchema = z
     excludeDegreeRequired: z.boolean().optional(),
     excludeClearanceRequired: z.boolean().optional(),
     statuses: z.array(z.string().max(40)).max(20).optional(),
-    companyIds: z.array(id).max(500).optional(),
+    employerIds: z.array(id).max(500).optional(),
+    sourceConfigIds: z.array(id).max(500).optional(),
+    opportunityClasses: z.array(z.string().max(40)).max(5).optional(),
     search: z.string().max(200).optional(),
     includeInactive: z.boolean().optional(),
     hiddenOnly: z.boolean().optional(),
@@ -112,11 +112,31 @@ const jobFilterSchema = z
   })
   .strict();
 
-const companyInputSchema = z.object({
+const sourceInputSchema = z.object({
   id: id.optional(),
   name: z.string().min(1).max(200),
-  provider: providerEnum,
-  identifier: z.string().min(1).max(500),
+  provider: z.string().min(1).max(40),
+  sourceKind: z.enum([
+    'employer_ats',
+    'aggregate_api',
+    'rss',
+    'json_feed',
+    'jsonld_page',
+    'discovery',
+    'manual_import',
+  ]),
+  identifier: z.string().min(1).max(1000),
+  employerId: nullableId.optional(),
+  employerName: z.string().max(200).nullable().optional(),
+  priority: z.number().int().min(0).max(100).optional(),
+  scanInterval: z.string().max(40).nullable().optional(),
+  minScanIntervalMinutes: z.number().int().min(0).max(100_000).nullable().optional(),
+  attribution: z
+    .object({ text: z.string().max(200), url: externalUrlSchema })
+    .nullable()
+    .optional(),
+  config: z.record(z.string(), z.unknown()).optional(),
+  requiresApiKey: z.boolean().optional(),
   markets: z.array(z.string().max(60)).max(80).optional(),
   industry: z.string().max(120).nullable().optional(),
   careerPageUrl: z.string().max(500).nullable().optional(),
@@ -217,17 +237,10 @@ export const IPC_PARAM_SCHEMAS = {
   }),
   'searchProfiles:delete': z.object({ id }),
 
-  'companies:list': voidSchema,
-  'companies:save': companyInputSchema,
-  'companies:delete': z.object({ id }),
-  'companies:setEnabled': z.object({ id, enabled: z.boolean() }),
-  'companies:test': z.object({ provider: providerEnum, identifier: z.string().min(1).max(500) }),
-  'companies:scanOne': z.object({ id }),
-  'companies:import': z.object({
-    entries: z.array(companyInputSchema.omit({ id: true })).max(5000),
+  'sources:save': sourceInputSchema,
+  'sources:import': z.object({
+    entries: z.array(sourceInputSchema.omit({ id: true })).max(5000),
   }),
-  'companies:importFile': voidSchema,
-  'companies:export': voidSchema,
 
   'jobs:query': z.object({
     filter: jobFilterSchema,
@@ -262,10 +275,36 @@ export const IPC_PARAM_SCHEMAS = {
   }),
   'applications:addNote': z.object({ jobId: id, note: z.string().min(1).max(4000) }),
 
-  'scan:run': z.union([z.object({ companyIds: z.array(id).max(2000).optional() }), voidSchema]),
+  'scan:run': z.union([z.object({ sourceIds: z.array(id).max(2000).optional() }), voidSchema]),
   'scan:cancel': voidSchema,
   'scan:status': voidSchema,
   'scan:history': z.object({ limit: z.number().int().min(1).max(200).optional() }),
+
+  'sources:list': voidSchema,
+  'sources:delete': z.object({ id }),
+  'sources:setEnabled': z.object({ id, enabled: z.boolean() }),
+  'sources:test': z.object({
+    provider: z.string().min(1).max(40),
+    identifier: z.string().min(1).max(1000),
+  }),
+  'sources:scanOne': z.object({ id }),
+  'sources:importFile': voidSchema,
+  'sources:export': voidSchema,
+  'sources:providers': voidSchema,
+  'sources:parseUrl': z.object({ url: z.string().min(1).max(2000) }),
+  'sources:openDiscovery': z.object({
+    id: z.string().min(1).max(40),
+    query: z.string().max(200).optional(),
+  }),
+  'sources:resolveUrl': z.object({ url: externalUrlSchema }),
+  'sources:importJobUrl': z.object({
+    url: externalUrlSchema,
+    sourceProvider: z.string().max(40).optional(),
+  }),
+  // A structured import payload can be large; 4MB is generous but bounded.
+  'sources:importStructured': z.object({ payload: z.string().min(2).max(4_000_000) }),
+  'employers:list': voidSchema,
+  'analytics:sources': voidSchema,
 
   'dashboard:summary': voidSchema,
 
@@ -302,6 +341,16 @@ export const IPC_PARAM_SCHEMAS = {
   'export:json': voidSchema,
 
   'ai:status': voidSchema,
+
+  'credentials:status': voidSchema,
+  // Null clears the stored credential. The key is bounded so a malformed
+  // renderer payload cannot write an unbounded blob to disk.
+  'credentials:setUsaJobs': z
+    .object({
+      apiKey: z.string().min(1).max(512),
+      email: z.string().email().max(320),
+    })
+    .nullable(),
 } as const satisfies Record<IpcChannel, z.ZodTypeAny>;
 
 export type IpcParamSchemas = typeof IPC_PARAM_SCHEMAS;

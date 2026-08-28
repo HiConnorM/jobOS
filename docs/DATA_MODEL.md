@@ -16,6 +16,15 @@ and applied at startup by a small runner that tracks applied filenames in
 `schema_migrations`. Each migration runs inside a transaction, so a partial
 apply can never be recorded as complete.
 
+SQLite's documented procedure for structural changes is followed exactly:
+`PRAGMA foreign_keys=OFF` outside the transaction, the rebuild inside it, then
+`PRAGMA foreign_key_check` **before** committing — a migration that would leave a
+dangling reference is rolled back and reported rather than recorded as applied.
+This is not theoretical caution. The first draft of `0001` dropped `companies`
+while `jobs.company_id` still referenced it, and the cascade silently deleted
+every stored job; `migration.test.ts` builds a populated v0 database and asserts
+that every row survives.
+
 ## Candidate
 
 | Table                   | Purpose                                                                 |
@@ -39,15 +48,48 @@ Two columns carry more weight than the rest:
 Every fact carries a `source` (`resume` | `manual` | `derived`), so it is always
 possible to say where a claim came from.
 
+## Employers and sources
+
+These are deliberately separate tables, and the distinction is the backbone of
+the whole job store. An Ashby board is one employer; Remote OK is hundreds.
+Conflating them files every aggregator posting under an employer named after the
+board, and the same job on the employer's own ATS then never deduplicates
+against it.
+
+| Table            | Purpose                                                      |
+| ---------------- | ------------------------------------------------------------ |
+| `employers`      | Who you would work for. Unique on `normalized_name`          |
+| `source_configs` | Where postings come from. Unique on `(provider, identifier)` |
+
+`employers.normalized_name` strips legal suffixes, so `Acme Corp`, `Acme Corp,
+Inc.`, and `Acme Corporation` resolve to one row. `EmployerRepository.resolve()`
+finds-or-creates and only ever **fills blanks** — it never overwrites a domain or
+career URL the user has curated.
+
+`source_configs` carries the provenance `priority`, the `attribution` its
+publisher requires, `min_scan_interval_minutes` for publishers who state a usage
+limit, and `requires_api_key` for sources that are disabled until a credential
+exists.
+
 ## Jobs
 
-| Table          | Purpose                                                   |
-| -------------- | --------------------------------------------------------- |
-| `companies`    | The source registry. Unique on `(provider, identifier)`   |
-| `jobs`         | Canonical postings                                        |
-| `job_sources`  | Additional boards that resolved to the same canonical job |
-| `job_matches`  | One score per job, replaced on rescore                    |
-| `job_feedback` | Like/dislike, skip reason, manual score adjustment        |
+| Table                    | Purpose                                                     |
+| ------------------------ | ----------------------------------------------------------- |
+| `jobs`                   | One row per real-world posting, with canonical field values |
+| `job_source_occurrences` | Every source that has reported that posting                 |
+| `job_matches`            | One score per job, replaced on rescore                      |
+| `job_feedback`           | Like/dislike, skip reason, manual score adjustment          |
+
+A job points at one `employer_id`, one `canonical_source_id` (the source whose
+description and application URL are shown), and one `discovered_via_source_id`
+(the source that found it first, retained even after promotion). Exactly one of
+its occurrences has `is_canonical = 1`.
+
+`canonical_priority` is the priority of the source that currently owns the
+record. A new occurrence takes over only when its priority is strictly higher —
+**never** because it is more recent. Deleting a source removes its occurrences
+and then any job left with no occurrence at all, but keeps jobs another source
+still lists.
 
 `jobs` keeps both the original salary (`salary_min`, `salary_max`,
 `salary_period`, `salary_currency`) and a normalised annual pair
@@ -92,3 +134,6 @@ Sized for the stated target of 10,000+ jobs:
 - `idx_jobs_dedupe`, `idx_jobs_content_hash` — dedupe lookups on every upsert
 - `idx_jobs_salary`, `idx_jobs_remote`, `idx_jobs_posted` — filters and sorts
 - `idx_job_matches_score`, `_tier`, `_family` — ranking and facets
+- `idx_job_sources_source` — unique on `(provider, external_id)`, so one
+  publisher's posting is one occurrence however many of its feeds carry it
+- `idx_job_source_occurrences_job`, `_config`, `_canonical` — provenance lookups

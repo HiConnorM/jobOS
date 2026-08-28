@@ -245,7 +245,7 @@ export function DashboardScreen() {
                           {job.title}
                         </div>
                         <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>
-                          {job.companyName} · {job.locationLabel}
+                          {job.employerName} · {job.locationLabel}
                         </div>
                       </div>
                       {job.salaryLabel ? (

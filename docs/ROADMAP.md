@@ -27,7 +27,7 @@ salary and location parsing, resume-variant recommendation.
 ## Phase 3 — Job search UX ✅
 
 Dashboard, Discover with filters/sorting/facets and a detail pane, keyboard
-navigation (J/K/A/S/X/Enter), ⌘K command palette, Companies, Resumes, Settings,
+navigation (J/K/A/S/X/Enter), ⌘K command palette, Sources, Resumes, Settings,
 Diagnostics, and a first-run flow with a profile review step.
 
 ## Phase 4 — Application tracking ✅
@@ -56,6 +56,29 @@ across good matches, metro opportunity with true median salary.
 `job_feedback.score_adjustment` already applies — but nothing learns from it yet.
 This should wait until there is enough application history to be meaningful.
 
+## Phase 7 — Source expansion and aggregator architecture ✅
+
+Employer identity separated from source provenance: `employers` and
+`source_configs` are distinct tables, and every source that reports a posting is
+retained as an occurrence. One job is shown, promoted to the highest-provenance
+source that has it — decided by priority, **never** by recency.
+
+A generic feed layer landed before any bespoke adapter: an XXE-safe XML reader,
+RSS 2.0 and Atom with per-source field mappings, and schema.org `JobPosting`
+extraction. Five board-wide sources were implemented on top of it — Remote OK,
+We Work Remotely, Remotive, Jobicy, and USAJOBS — each honouring the attribution
+and rate limits its publisher states, with the USAJOBS key held in the OS
+keychain.
+
+Seven further boards were investigated against their live `robots.txt` and terms
+before any code was written; all seven ship as discovery sources rather than
+scrapers. The reasoning for each is recorded in
+[JOB_SOURCES.md](JOB_SOURCES.md), including the ones where the answer was no.
+
+Verified live: 3,867 postings from 14/14 sources in 22s, yielding 3,064 jobs
+across **234 distinct employers** — up from 12 employers for 12 sources before
+the split.
+
 ## Known gaps
 
 - **Packaging.** `electron-builder` is not configured; the app runs from source.
@@ -66,6 +89,11 @@ This should wait until there is enough application history to be meaningful.
   neither seeds starter entries. See [JOB_SOURCES.md](JOB_SOURCES.md).
 - **Local AI.** The provider interface and availability check exist; no feature
   consumes it yet.
+- **Enterprise ATS platforms.** Workday, iCIMS, Taleo, and SuccessFactors are
+  recognised by the canonical URL resolver, but there is no adapter for them —
+  they are reachable only through per-employer JSON-LD career pages today.
+- **Sitemap discovery.** Not implemented; adding a JSON-LD source still means
+  pasting the career-page URL.
 - **Resume generation.** Variants reference manually supplied files. Generating
   them from verified facts is deliberately deferred — it is the feature most
   likely to fabricate something.
@@ -75,4 +103,5 @@ This should wait until there is enough application history to be meaningful.
 1. Package the app so it can be launched without a terminal.
 2. The Apply screen — Phase 5's user-visible half.
 3. Renderer tests for Discover filtering and the scoring breakdown.
-4. Feed application outcomes into scoring, once there is history to learn from.
+4. Enterprise ATS coverage via employer JSON-LD, plus optional sitemap discovery.
+5. Feed application outcomes into scoring, once there is history to learn from.

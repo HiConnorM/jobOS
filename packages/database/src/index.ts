@@ -2,7 +2,7 @@ export * from './client.js';
 export * from './schema.js';
 export * from './json.js';
 export * from './repositories/settings.js';
-export * from './repositories/companies.js';
+export * from './repositories/sources.js';
 export * from './repositories/jobs.js';
 export * from './repositories/matches.js';
 export * from './repositories/applications.js';

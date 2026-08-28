@@ -463,6 +463,13 @@ export function SettingsScreen() {
             </Card>
           </section>
 
+          <section>
+            <SectionTitle>Federal jobs (USAJOBS)</SectionTitle>
+            <Card>
+              <UsaJobsCredentials />
+            </Card>
+          </section>
+
           {/* Data */}
           <section>
             <SectionTitle>Your data</SectionTitle>
@@ -518,5 +525,151 @@ export function SettingsScreen() {
         </div>
       </Page>
     </ScreenLayout>
+  );
+}
+
+/**
+ * USAJOBS credentials.
+ *
+ * USAJOBS is the only source needing a key, and it is free. The key is written
+ * straight to the OS keychain and never comes back across IPC — the form shows
+ * whether one is configured, not what it is, so a compromised renderer has
+ * nothing to read.
+ */
+function UsaJobsCredentials() {
+  const { toast } = useApp();
+  const status = useQuery('credentials:status', undefined, { deps: [] });
+
+  const [apiKey, setApiKey] = useState('');
+  const [email, setEmail] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [editing, setEditing] = useState(false);
+
+  const configured = status.data?.usajobsConfigured ?? false;
+  const showForm = editing || !configured;
+
+  const save = async (): Promise<void> => {
+    setSaving(true);
+    try {
+      await invoke('credentials:setUsaJobs', { apiKey: apiKey.trim(), email: email.trim() });
+      toast('USAJOBS key saved and the source enabled', 'success');
+      setApiKey('');
+      setEmail('');
+      setEditing(false);
+      status.refetch();
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Could not save the key', 'danger');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)' }}>
+      <Callout tone="info">
+        USAJOBS is the official federal jobs API. A key is free from{' '}
+        <a
+          href="https://developer.usajobs.gov/apirequest/"
+          onClick={(e) => {
+            e.preventDefault();
+            void invoke('jobs:openExternal', { url: 'https://developer.usajobs.gov/apirequest/' });
+          }}
+          style={{ color: 'var(--accent)' }}
+        >
+          developer.usajobs.gov
+        </a>{' '}
+        and arrives by email. JobOS works fully without one — this only adds federal postings.
+      </Callout>
+
+      {configured && !editing ? (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)' }}>
+          <Badge tone="success">Configured</Badge>
+          <span style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)' }}>
+            {status.data?.usajobsEmail}
+          </span>
+          <div style={{ flex: 1 }} />
+          <Button size="sm" onClick={() => setEditing(true)}>
+            Replace key
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={async () => {
+              await invoke('credentials:setUsaJobs', null);
+              toast('USAJOBS key removed and the source disabled', 'success');
+              status.refetch();
+            }}
+          >
+            Remove
+          </Button>
+        </div>
+      ) : null}
+
+      {showForm ? (
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+            gap: 'var(--space-4)',
+          }}
+        >
+          <Field label="API key">
+            <TextInput
+              value={apiKey}
+              onChange={setApiKey}
+              type="text"
+              placeholder="Paste the key from your email"
+              ariaLabel="USAJOBS API key"
+            />
+          </Field>
+          <Field
+            label="Registered email"
+            hint="USAJOBS authenticates by matching this to the address the key was issued to."
+          >
+            <TextInput
+              value={email}
+              onChange={setEmail}
+              type="email"
+              placeholder="you@example.com"
+              ariaLabel="USAJOBS registered email"
+            />
+          </Field>
+        </div>
+      ) : null}
+
+      {showForm ? (
+        <div style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center' }}>
+          <Button
+            variant="primary"
+            size="sm"
+            loading={saving}
+            disabled={!apiKey.trim() || !email.trim()}
+            onClick={() => void save()}
+          >
+            Save key
+          </Button>
+          {editing ? (
+            <Button size="sm" variant="ghost" onClick={() => setEditing(false)}>
+              Cancel
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+
+      {/*
+        Stated plainly rather than implied: on a machine with no keyring the key
+        is stored in a 0600 file, and the user deserves to know which it is.
+      */}
+      {status.data ? (
+        <div
+          style={{ fontSize: 'var(--text-2xs)', color: 'var(--text-tertiary)', lineHeight: 1.6 }}
+        >
+          {status.data.encryptionAvailable
+            ? 'Stored encrypted in your operating system’s keychain.'
+            : 'This system offers no keychain, so the key is stored in a private (0600) file in the app’s data folder.'}{' '}
+          It is never sent anywhere except to USAJOBS, and never included in exports.
+        </div>
+      ) : null}
+    </div>
   );
 }

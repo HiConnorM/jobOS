@@ -1,4 +1,10 @@
-import type { CompanySourceInput } from '@jobos/shared';
+import type { SourceConfigInput } from '@jobos/shared';
+import { SOURCE_PRIORITY } from '@jobos/shared';
+import { WWR_ATTRIBUTION, WWR_FEEDS } from './adapters/weworkremotely.js';
+import { REMOTIVE_ATTRIBUTION, REMOTIVE_MIN_INTERVAL_MINUTES } from './adapters/remotive.js';
+import { JOBICY_ATTRIBUTION } from './adapters/jobicy.js';
+import { USAJOBS_ATTRIBUTION } from './adapters/usajobs.js';
+import { DISCOVERY_SOURCES } from './adapters/discovery.js';
 
 /**
  * The starter company registry, loaded on first run.
@@ -12,7 +18,13 @@ import type { CompanySourceInput } from '@jobos/shared';
  * This is a starting point, not a curated ideal. The Companies screen exists so
  * the user can add their own targets and disable anything irrelevant.
  */
-export const STARTER_COMPANY_REGISTRY: CompanySourceInput[] = [
+type EmployerBoardSeed = Omit<SourceConfigInput, 'sourceKind'>;
+
+/**
+ * Employer boards. Every entry is by definition an `employer_ats` source, so
+ * the kind is applied once below rather than repeated on all 102 rows.
+ */
+const EMPLOYER_BOARDS: EmployerBoardSeed[] = [
   // ---- Ashby -----------------------------------------------------------
   { name: 'OpenAI', provider: 'ashby', identifier: 'openai', industry: 'AI', markets: ['Remote'] },
   {
@@ -671,4 +683,133 @@ export const STARTER_COMPANY_REGISTRY: CompanySourceInput[] = [
 ];
 
 /** Providers with a working adapter but no verified public boards to seed. */
+export const STARTER_COMPANY_REGISTRY: SourceConfigInput[] = EMPLOYER_BOARDS.map((board) => ({
+  ...board,
+  sourceKind: 'employer_ats' as const,
+  priority: SOURCE_PRIORITY.EMPLOYER_ATS,
+}));
+
 export const UNSEEDED_PROVIDERS = ['smartrecruiters', 'workable', 'custom_json'] as const;
+
+/**
+ * Board-wide sources that carry many employers' jobs.
+ *
+ * Each was verified live before inclusion, and each carries the attribution its
+ * publisher asks for. Remotive additionally states a usage limit — a few
+ * requests a day — which is enforced by `minScanIntervalMinutes` rather than
+ * left to the global scan setting.
+ */
+export const STARTER_AGGREGATE_SOURCES: SourceConfigInput[] = [
+  {
+    name: 'Remote OK',
+    provider: 'remoteok',
+    sourceKind: 'aggregate_api',
+    identifier: 'api',
+    priority: SOURCE_PRIORITY.AGGREGATE_BOARD,
+    markets: ['Remote'],
+    attribution: { text: 'Jobs via Remote OK', url: 'https://remoteok.com' },
+    notes:
+      'Their API terms require linking back to the Remote OK URL and naming them as the source.',
+  },
+  ...WWR_FEEDS.filter((f) => f.id !== 'all').map((feed) => ({
+    name: `We Work Remotely — ${feed.label}`,
+    provider: 'weworkremotely' as const,
+    sourceKind: 'rss' as const,
+    identifier: feed.id,
+    priority: SOURCE_PRIORITY.CURATED_BOARD,
+    markets: ['Remote'],
+    attribution: WWR_ATTRIBUTION,
+    // The all-jobs feed is offered but disabled: it duplicates these entirely
+    // and only adds postings outside engineering.
+    enabled: feed.id !== 'all',
+  })),
+  {
+    name: 'We Work Remotely — All jobs',
+    provider: 'weworkremotely',
+    sourceKind: 'rss',
+    identifier: 'all',
+    priority: SOURCE_PRIORITY.CURATED_BOARD,
+    markets: ['Remote'],
+    attribution: WWR_ATTRIBUTION,
+    enabled: false,
+    notes: 'Superset of the category feeds. Enable only if you want non-engineering roles.',
+  },
+  {
+    name: 'Remotive — Software Development',
+    provider: 'remotive',
+    sourceKind: 'aggregate_api',
+    identifier: 'software-dev',
+    priority: SOURCE_PRIORITY.CURATED_BOARD,
+    markets: ['Remote'],
+    attribution: REMOTIVE_ATTRIBUTION,
+    minScanIntervalMinutes: REMOTIVE_MIN_INTERVAL_MINUTES,
+    notes: 'Remotive asks for at most 4 requests a day, and delays listings by 24 hours by design.',
+  },
+  {
+    name: 'Remotive — DevOps & Sysadmin',
+    provider: 'remotive',
+    sourceKind: 'aggregate_api',
+    identifier: 'devops',
+    priority: SOURCE_PRIORITY.CURATED_BOARD,
+    markets: ['Remote'],
+    attribution: REMOTIVE_ATTRIBUTION,
+    minScanIntervalMinutes: REMOTIVE_MIN_INTERVAL_MINUTES,
+  },
+  {
+    name: 'Jobicy — US Engineering',
+    provider: 'jobicy',
+    sourceKind: 'aggregate_api',
+    identifier: 'geo=usa&industry=engineering',
+    priority: SOURCE_PRIORITY.AGGREGATE_BOARD,
+    markets: ['Remote'],
+    attribution: JOBICY_ATTRIBUTION,
+    notes: 'Jobicy asks that application links point at the job URL they supply.',
+  },
+  {
+    name: 'Jobicy — US Dev & Engineering (all levels)',
+    provider: 'jobicy',
+    sourceKind: 'aggregate_api',
+    identifier: 'geo=usa&industry=dev',
+    priority: SOURCE_PRIORITY.AGGREGATE_BOARD,
+    markets: ['Remote'],
+    attribution: JOBICY_ATTRIBUTION,
+    enabled: false,
+  },
+  {
+    name: 'USAJOBS — Federal technology roles',
+    provider: 'usajobs',
+    sourceKind: 'aggregate_api',
+    identifier: 'all',
+    priority: SOURCE_PRIORITY.OFFICIAL_GOVERNMENT,
+    markets: ['Remote'],
+    attribution: USAJOBS_ATTRIBUTION,
+    requiresApiKey: true,
+    // Off until a key is configured, so a first scan never reports a failure
+    // the user has no way to fix.
+    enabled: false,
+    notes: 'Needs a free API key from developer.usajobs.gov. Configure it in Settings.',
+  },
+];
+
+/**
+ * Boards that are genuinely useful but offer no route JobOS is willing to take
+ * automatically. Seeded disabled-for-scanning but present, so the reasoning is
+ * visible rather than the source silently missing.
+ */
+export const STARTER_DISCOVERY_SOURCES: SourceConfigInput[] = DISCOVERY_SOURCES.map((source) => ({
+  name: source.label,
+  provider: source.id as SourceConfigInput['provider'],
+  sourceKind: 'discovery' as const,
+  identifier: source.id,
+  priority: SOURCE_PRIORITY.DISCOVERY,
+  markets: ['Remote'],
+  ...(source.attribution ? { attribution: source.attribution } : {}),
+  notes: source.rationale,
+}));
+
+/** Everything a first run should load. */
+export const STARTER_REGISTRY: SourceConfigInput[] = [
+  ...STARTER_COMPANY_REGISTRY,
+  ...STARTER_AGGREGATE_SOURCES,
+  ...STARTER_DISCOVERY_SOURCES,
+];

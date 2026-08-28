@@ -160,7 +160,7 @@ export function DiagnosticsScreen() {
                     >
                       {run.results.map((result) => (
                         <div
-                          key={`${result.companyId}-${result.companyName}`}
+                          key={`${result.sourceId}-${result.sourceName}`}
                           style={{
                             display: 'flex',
                             gap: 'var(--space-2)',
@@ -177,11 +177,11 @@ export function DiagnosticsScreen() {
                             {result.ok ? '✓' : '✕'}
                           </span>
                           <span style={{ minWidth: 170, color: 'var(--text-secondary)' }}>
-                            {result.companyName}
+                            {result.sourceName}
                           </span>
                           <span style={{ color: 'var(--text-tertiary)' }}>
                             {result.ok
-                              ? `${result.fetched} jobs (${result.added} new, ${result.duplicates} duplicate)`
+                              ? `${result.fetched} jobs (${result.added} new, ${result.duplicates} duplicate${result.promotions > 0 ? `, ${result.promotions} promoted` : ''})`
                               : result.error}
                           </span>
                         </div>
