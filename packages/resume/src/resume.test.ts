@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
+import { deflateSync } from 'node:zlib';
 import { extractPdfText } from './pdf-text.js';
 import { parseResume } from './profile.js';
 import { importResumeFile } from './import.js';
@@ -133,6 +134,97 @@ describe('parseResume — synthetic resume', () => {
   });
 });
 
+/**
+ * A resume laid out with wrapped lines, a right-aligned repo column, and a
+ * running page footer — the shape a real two-page PDF extracts to. Every case
+ * here comes from a genuine resume that parsed wrongly.
+ */
+const WRAPPED = [
+  'Connor Example',
+  'SOFTWARE ENGINEER | BACKEND | FULL-STACK',
+  'Louisiana | Remote | (555) 555-0100 | someone@example.com',
+  '',
+  'PROFESSIONAL EXPERIENCE',
+  'MOSO LLC | Founder & Lead Software Engineer Aug 2024 - Present',
+  '• Architected and shipped 10+ production applications using TypeScript,',
+  'React, Next.js, Node.js, PostgreSQL, and cloud infrastructure.',
+  '• Automated operational workflows, saving 20+ staff',
+  'hours per week across recurring processes.',
+  '',
+  'SELECTED ENGINEERING PROJECTS',
+  'RISKFORGE | TypeScript, Fastify, PostgreSQL, Redis github.com/example/',
+  'riskforge',
+  '• Built a Monte Carlo risk-simulation platform with 2 runnable services.',
+  'SOL CYCLE | Next.js, React, TypeScript, PWA github.com/example/sol-',
+  'cycle-app',
+  '• Built a privacy-first local-only tracker.',
+  '',
+  'EDUCATION',
+  'UNIVERSITY OF NEW ORLEANS | Computer Science Coursework 2016 - 2018',
+  // The page footer, which repeats the candidate's own name beside their
+  // headline and so matches the "employer | title" shape exactly.
+  'Connor Example | Software Engineer',
+].join('\n');
+
+describe('parseResume — wrapped lines and running footers', () => {
+  const parsed = parseResume(WRAPPED);
+
+  /**
+   * A resume never lists the candidate as their own employer. Without this the
+   * page footer became a fourth job with no dates and no highlights.
+   */
+  it('does not turn a page footer into a job', () => {
+    expect(parsed.dossier.experiences).toHaveLength(1);
+    expect(parsed.dossier.experiences.map((e) => e.employer)).not.toContain('Connor Example');
+  });
+
+  /** "MOSO LLC" must not be displayed as "Moso Llc". */
+  it('keeps a letter-by-letter suffix upper-case', () => {
+    expect(parsed.dossier.experiences[0]!.employer).toBe('Moso LLC');
+  });
+
+  /**
+   * A highlight cut off at the column edge loses exactly the technology list
+   * that carries its skill signal.
+   */
+  it('joins a highlight that wrapped onto the next line', () => {
+    const highlights = parsed.dossier.experiences[0]!.highlights;
+    expect(highlights).toHaveLength(2);
+    expect(highlights[0]).toContain('TypeScript, React, Next.js');
+    expect(highlights[0]).not.toMatch(/,$/);
+    expect(highlights[1]).toContain('hours per week');
+  });
+
+  /**
+   * The repo link sits in a narrow right-hand column and wraps, so the tail
+   * lands alone on the following line. Read as a new project it becomes a
+   * nonsense entry named after a URL fragment.
+   */
+  it('stitches a wrapped repo URL back together instead of inventing a project', () => {
+    const names = parsed.dossier.projects.map((p) => p.name);
+    expect(parsed.dossier.projects).toHaveLength(2);
+    expect(names).toEqual(['Riskforge', 'Sol Cycle']);
+    expect(names).not.toContain('Riskforge'.toLowerCase());
+  });
+
+  it('keeps the URL out of the technology list', () => {
+    for (const project of parsed.dossier.projects) {
+      for (const tech of project.technologies) {
+        expect(tech).not.toMatch(/github|\.com/i);
+      }
+    }
+    expect(parsed.dossier.projects[0]!.technologies).toContain('PostgreSQL');
+  });
+
+  it('rejoins a URL that wrapped mid-slug', () => {
+    expect(parsed.dossier.projects[1]!.url).toContain('sol-cycle-app');
+  });
+
+  it('still refuses to claim a degree from coursework', () => {
+    expect(parsed.dossier.profile.hasCompletedBachelors).toBe(false);
+  });
+});
+
 describe('parseResume — degree honesty', () => {
   const withCoursework = (educationLines: string[]) =>
     parseResume(['Jane Doe', 'EDUCATION', ...educationLines].join('\n'));
@@ -202,7 +294,80 @@ describe('extractPdfText', () => {
     const stub = Buffer.from('%PDF-1.4\n1 0 obj\n<</Type/Catalog>>\nendobj\ntrailer\n%%EOF');
     expect(() => extractPdfText(stub)).toThrow(/no selectable text/i);
   });
+
+  /**
+   * Every page restarts y at the top of the sheet, so runs must be grouped per
+   * page before being ordered vertically. Sorting them all together interleaves
+   * page two into page one line by line, which destroys every section boundary
+   * — a two-page resume then parses with no employers, no dates, and sections
+   * spliced into each other.
+   */
+  it('keeps pages in order rather than interleaving them by height', () => {
+    const pdf = buildTwoPagePdf(
+      ['PAGE ONE TOP', 'PAGE ONE BOTTOM'],
+      ['PAGE TWO TOP', 'PAGE TWO BOTTOM'],
+    );
+
+    const { lines } = extractPdfText(pdf);
+    expect(lines).toEqual(['PAGE ONE TOP', 'PAGE ONE BOTTOM', 'PAGE TWO TOP', 'PAGE TWO BOTTOM']);
+  });
+
+  /**
+   * A right-aligned date sits a fraction of a point off the baseline of the job
+   * title beside it. Split apart, it reads as a role with no dates followed by
+   * a stray date with no role.
+   */
+  it('joins a right-aligned date to the title on the same visual line', () => {
+    const pdf = buildTwoPagePdf(
+      [
+        { text: 'ACME CORP | Senior Engineer', x: 72, y: 700 },
+        { text: 'Mar 2021 - Present', x: 430, y: 700.4 },
+      ],
+      [],
+    );
+
+    const { lines } = extractPdfText(pdf);
+    expect(lines[0]).toBe('ACME CORP | Senior Engineer Mar 2021 - Present');
+  });
 });
+
+type Placed = string | { text: string; x: number; y: number };
+
+/**
+ * Build a minimal two-page PDF whose pages deliberately reuse the same y
+ * coordinates, which is what makes the page-ordering bug observable.
+ */
+function buildTwoPagePdf(pageOne: Placed[], pageTwo: Placed[]): Buffer {
+  const stream = (items: Placed[]): Buffer => {
+    const body = items
+      .map((item, index) => {
+        const placed = typeof item === 'string' ? { text: item, x: 72, y: 700 - index * 40 } : item;
+        return `BT /F1 12 Tf ${placed.x} ${placed.y} Td (${placed.text}) Tj ET`;
+      })
+      .join('\n');
+    // Content streams are Flate-encoded; the reader inflates before parsing.
+    return deflateSync(Buffer.from(body || 'BT /F1 12 Tf 0 0 Td () Tj ET', 'latin1'));
+  };
+
+  const parts: Buffer[] = [Buffer.from('%PDF-1.4\n', 'latin1')];
+  const object = (number: number, dict: string, data?: Buffer): void => {
+    parts.push(Buffer.from(`${number} 0 obj\n${dict}\n`, 'latin1'));
+    if (data) {
+      parts.push(Buffer.from('stream\n', 'latin1'), data, Buffer.from('\nendstream\n', 'latin1'));
+    }
+    parts.push(Buffer.from('endobj\n', 'latin1'));
+  };
+
+  object(1, '<</Type/Catalog/Pages 2 0 R>>');
+  object(2, '<</Type/Pages/Kids[3 0 R 5 0 R]/Count 2>>');
+  object(3, '<</Type/Page/Parent 2 0 R/Contents 4 0 R>>');
+  object(4, '<</Filter/FlateDecode>>', stream(pageOne));
+  object(5, '<</Type/Page/Parent 2 0 R/Contents 6 0 R>>');
+  object(6, '<</Filter/FlateDecode>>', stream(pageTwo));
+  parts.push(Buffer.from('trailer\n<</Root 1 0 R>>\n%%EOF', 'latin1'));
+
+  return Buffer.concat(parts);
+}
 
 describe.skipIf(!hasRealResume)('the real resume PDF', () => {
   it('extracts text from the actual file', async () => {

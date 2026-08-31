@@ -69,7 +69,7 @@ export function parseResume(text: string, options: { fallbackName?: string } = {
 
   const profile = buildProfile(lines, sections, warnings, options.fallbackName);
   const skills = buildSkills(sections.skills, warnings);
-  const experiences = buildExperiences(sections.experience, warnings);
+  const experiences = buildExperiences(sections.experience, warnings, profile.fullName);
   const projects = buildProjects(sections.projects);
   const education = buildEducation(sections.education, warnings);
 
@@ -427,7 +427,11 @@ const DATE_RANGE_RE = new RegExp(
   'i',
 );
 
-function buildExperiences(lines: string[], warnings: string[]): CandidateExperience[] {
+function buildExperiences(
+  lines: string[],
+  warnings: string[],
+  candidateName?: string | null,
+): CandidateExperience[] {
   const experiences: CandidateExperience[] = [];
   let current: CandidateExperience | null = null;
 
@@ -449,10 +453,24 @@ function buildExperiences(lines: string[], warnings: string[]): CandidateExperie
       .map((p) => p.trim())
       .filter(Boolean);
 
+    // A wrapped bullet, before anything else is considered: no separator, no
+    // dates, and a highlight already open to continue. Dropping these silently
+    // truncated every highlight at the column edge.
+    if (!dateMatch && parts.length === 1 && current && current.highlights.length > 0) {
+      const last = current.highlights.length - 1;
+      current.highlights[last] = `${current.highlights[last]} ${line}`.replace(/\s+/g, ' ');
+      continue;
+    }
+
     if (parts.length >= 2 || (dateMatch && parts.length >= 1)) {
       const [first, second] = parts;
       const employer = first ?? 'Unknown employer';
       const title = second ?? 'Unknown title';
+
+      // A page header or footer repeats the candidate's own name beside their
+      // headline, which matches the "employer | title" shape exactly. Nobody
+      // employs themselves under their own name, so this is never a real role.
+      if (candidateName && isSamePerson(employer, candidateName)) continue;
 
       current = {
         employer: tidyCase(employer),
@@ -475,6 +493,14 @@ function buildExperiences(lines: string[], warnings: string[]): CandidateExperie
   }
 
   return experiences;
+}
+
+/** Loose name comparison, ignoring case, punctuation, and spacing. */
+function isSamePerson(a: string, b: string): boolean {
+  const normalize = (v: string): string => v.toLowerCase().replace(/[^a-z]/g, '');
+  const left = normalize(a);
+  const right = normalize(b);
+  return left.length > 0 && left === right;
 }
 
 function isPresent(value: string): boolean {
@@ -505,14 +531,32 @@ function normalizeMonthYear(value: string): string {
   return year ? year[0] : value.trim();
 }
 
+/**
+ * Words spelled out letter by letter, which title-casing would render wrong.
+ * "MOSO LLC" must not become "Moso Llc" — that is the user's employer's name
+ * printed incorrectly on every job they apply to.
+ *
+ * Abbreviations that are *read* as words are deliberately absent: "Corp",
+ * "Inc", and "Ltd" are correct title-cased, and forcing them uppercase would be
+ * the same mistake in the other direction.
+ */
+const KEEP_UPPERCASE =
+  /^(?:LLC|L\.L\.C\.|LLP|PLC|PLLC|LP|USA|US|UK|EU|IT|HR|QA|AI|ML|UX|UI|API|SDK|CI|CD|IBM|AWS|GCP|SQL|PHP|CSS|HTML|XML|JSON|SAP|CRM|ERP|SEO|B2B|B2C|NASA|MIT|UCLA|NYU|USC)$/;
+
 function tidyCase(value: string): string {
   const cleaned = value.replace(/\s+/g, ' ').trim();
   if (cleaned !== cleaned.toUpperCase()) return cleaned;
-  // Convert SHOUTED headings to title case for display.
+
+  // Convert SHOUTED headings to title case for display, leaving alone the words
+  // that are legitimately capitals and anything carrying a digit or symbol.
   return cleaned
-    .toLowerCase()
     .split(' ')
-    .map((w) => (w.length > 2 ? w.charAt(0).toUpperCase() + w.slice(1) : w.toUpperCase()))
+    .map((word) => {
+      const bare = word.replace(/[^A-Za-z&.]/g, '');
+      if (KEEP_UPPERCASE.test(bare) || /\d/.test(word)) return word;
+      if (word.length <= 2) return word;
+      return word.charAt(0) + word.slice(1).toLowerCase();
+    })
     .join(' ');
 }
 
@@ -523,9 +567,12 @@ function tidyCase(value: string): string {
 function buildProjects(lines: string[]): CandidateProject[] {
   const projects: CandidateProject[] = [];
   let current: CandidateProject | null = null;
+  // True when the previous line ended mid-URL, so this line carries its tail.
+  let wrappedUrl = false;
 
   for (const line of lines) {
     if (/^[•·▪◦*\-–]\s*/.test(line)) {
+      wrappedUrl = false;
       const highlight = line.replace(/^[•·▪◦*\-–]\s*/, '').trim();
       if (current && highlight) {
         current.highlights.push(highlight);
@@ -541,8 +588,40 @@ function buildProjects(lines: string[]): CandidateProject[] {
     if (parts.length < 1 || parts[0]!.length > 80) continue;
     if (/https?:\/\//.test(parts[0]!)) continue;
 
-    const technologies = parts.length > 1 ? splitSkillTokens(parts.slice(1).join(', ')) : [];
-    const url = new RegExp(GITHUB_RE.source, 'i').exec(line)?.[0] ?? null;
+    if (parts.length === 1 && current) {
+      // A wrapped bullet: the sentence continues on the next line. Appending it
+      // matters beyond tidiness — a highlight cut off at the column edge loses
+      // exactly the technology list that carries its skill signal.
+      if (current.highlights.length > 0) {
+        const last = current.highlights.length - 1;
+        current.highlights[last] = `${current.highlights[last]} ${line}`.replace(/\s+/g, ' ');
+        if (current.description) current.description = current.highlights[last]!;
+        continue;
+      }
+
+      // Otherwise the technologies list has wrapped, possibly carrying the tail
+      // of the repo URL that was set beside it.
+      let text = line;
+      if (wrappedUrl) {
+        const tail = /(\S+)\s*$/.exec(line)?.[1] ?? '';
+        current.url = (current.url ?? '') + tail;
+        text = line.slice(0, line.length - tail.length);
+      }
+      const extra = stripTrailingUrl(text);
+      if (extra.trailing) current.url = (current.url ?? '') + extra.trailing;
+      for (const tech of splitSkillTokens(extra.text)) {
+        const canonical = findSkill(tech)?.canonical ?? tech;
+        if (canonical && !current.technologies.includes(canonical)) {
+          current.technologies.push(canonical);
+        }
+      }
+      continue;
+    }
+
+    const { text: tail, trailing } = stripTrailingUrl(parts.slice(1).join(', '));
+    const technologies = parts.length > 1 ? splitSkillTokens(tail) : [];
+    const inline = new RegExp(GITHUB_RE.source, 'i').exec(line)?.[0] ?? null;
+    const url = trailing ?? inline;
 
     current = {
       name: tidyCase(parts[0]!),
@@ -555,10 +634,28 @@ function buildProjects(lines: string[]): CandidateProject[] {
       source: 'resume',
       sortOrder: projects.length,
     };
+    // A URL ending in "/" or mid-slug on "-" was cut off by the column edge and
+    // continues on the next line.
+    wrappedUrl = /[/-]$/.test(trailing ?? '');
     projects.push(current);
   }
 
   return projects.filter((p) => p.highlights.length > 0 || p.technologies.length > 0);
+}
+
+/**
+ * Split a trailing repo URL off the end of a technologies list.
+ *
+ * The URL is laid out in its own right-hand column but extracts as part of the
+ * same line, so without this it lands in the technology list — turning a repo
+ * link into a fake skill.
+ */
+function stripTrailingUrl(text: string): { text: string; trailing: string | null } {
+  const match = /\s*((?:https?:\/\/)?(?:www\.)?(?:github|gitlab|bitbucket)\.com\/\S*)\s*$/i.exec(
+    text,
+  );
+  if (!match) return { text, trailing: null };
+  return { text: text.slice(0, match.index).trim(), trailing: match[1]! };
 }
 
 // ---------------------------------------------------------------------------
