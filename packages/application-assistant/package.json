@@ -16,6 +16,7 @@
     "clean": "rm -rf dist *.tsbuildinfo"
   },
   "dependencies": {
-    "@jobos/shared": "workspace:*"
+    "@jobos/shared": "workspace:*",
+    "@jobos/matching": "workspace:*"
   }
 }

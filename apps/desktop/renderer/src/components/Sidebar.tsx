@@ -3,6 +3,7 @@ import { Spinner } from '@jobos/ui';
 import { platform } from '../ipc.js';
 
 export type ScreenId =
+  | 'today'
   | 'dashboard'
   | 'discover'
   | 'applications'
@@ -20,16 +21,17 @@ interface NavItem {
 }
 
 const PRIMARY: NavItem[] = [
-  { id: 'dashboard', label: 'Dashboard', icon: '◈', shortcut: '1' },
-  { id: 'discover', label: 'Discover', icon: '⌕', shortcut: '2' },
-  { id: 'applications', label: 'Applications', icon: '▤', shortcut: '3' },
-  { id: 'sources', label: 'Sources', icon: '⬡', shortcut: '4' },
-  { id: 'resumes', label: 'Resumes', icon: '❑', shortcut: '5' },
-  { id: 'analytics', label: 'Analytics', icon: '◧', shortcut: '6' },
+  { id: 'today', label: 'Today', icon: '★', shortcut: '1' },
+  { id: 'dashboard', label: 'Dashboard', icon: '◈', shortcut: '2' },
+  { id: 'discover', label: 'Discover', icon: '⌕', shortcut: '3' },
+  { id: 'applications', label: 'Applications', icon: '▤', shortcut: '4' },
+  { id: 'sources', label: 'Sources', icon: '⬡', shortcut: '5' },
+  { id: 'resumes', label: 'Resumes', icon: '❑', shortcut: '6' },
+  { id: 'analytics', label: 'Analytics', icon: '◧', shortcut: '7' },
 ];
 
 const SECONDARY: NavItem[] = [
-  { id: 'settings', label: 'Settings', icon: '⚙', shortcut: '7' },
+  { id: 'settings', label: 'Settings', icon: '⚙', shortcut: '8' },
   { id: 'diagnostics', label: 'Diagnostics', icon: '◍' },
 ];
 

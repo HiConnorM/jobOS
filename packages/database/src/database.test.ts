@@ -1015,3 +1015,145 @@ describe('scan runs', () => {
     expect(store.scans.history()[0]!.status).toBe('failed');
   });
 });
+
+describe('daily digest', () => {
+  function scored(title: string, score: number, externalId: string) {
+    const source = store.sources.findBySource('ashby', 'example') ?? seedSource();
+    const result = store.jobs.upsert(job({ title, externalId }), ctx(source, []));
+    store.matches.upsert(makeSimpleMatch(result.jobId, score));
+    return result.jobId;
+  }
+
+  function makeSimpleMatch(jobId: number, score: number): JobMatch {
+    return {
+      jobId,
+      score,
+      baseScore: score,
+      tier: score >= 85 ? 'excellent' : score >= 70 ? 'strong' : 'possible',
+      dimensions: [],
+      penalties: [],
+      explanation: { strengths: [], partials: [], risks: [], summary: '' },
+      matchedSkills: [],
+      missingSkills: [],
+      recommendedResumeVariant: 'software_engineering',
+      analysis: {
+        roleFamilies: [],
+        primaryRoleFamily: 'software_engineer',
+        seniority: 'mid',
+        minYearsExperience: null,
+        maxYearsExperience: null,
+        degreeRequirement: 'none',
+        clearance: 'none',
+        clearanceIsObtainable: false,
+        requiresUsCitizenship: false,
+        requiredSkills: [],
+        preferredSkills: [],
+        allSkills: [],
+        hardRequirements: [],
+      },
+      scoredAt: new Date().toISOString(),
+    };
+  }
+
+  it('returns the best-scoring jobs first', () => {
+    scored('Low', 60, 'a');
+    scored('High', 92, 'b');
+    scored('Middle', 78, 'c');
+
+    expect(store.jobs.digest(10).map((j) => j.title)).toEqual(['High', 'Middle', 'Low']);
+  });
+
+  it('honours the requested size', () => {
+    ['alpha', 'bravo', 'charlie', 'delta', 'echo'].forEach((w, i) =>
+      scored(`${w} engineer`, 70 + i, `x${i}`),
+    );
+    expect(store.jobs.digest(3)).toHaveLength(3);
+  });
+
+  /**
+   * The digest is the short list you work through, so anything already shown
+   * must not come back tomorrow and crowd out something new.
+   */
+  it('does not repeat a job that was already shown', () => {
+    const first = scored('Shown', 90, 'a');
+    scored('Unseen', 80, 'b');
+
+    store.jobs.markDigested([first]);
+    expect(store.jobs.digest(10).map((j) => j.title)).toEqual(['Unseen']);
+  });
+
+  it('leaves out jobs you have already acted on', () => {
+    const applied = scored('Applied', 95, 'a');
+    scored('Open', 70, 'b');
+    store.applications.setStatus({ jobId: applied, status: 'applied' });
+
+    expect(store.jobs.digest(10).map((j) => j.title)).toEqual(['Open']);
+  });
+
+  it('leaves out jobs you marked as not for you', () => {
+    const disliked = scored('Rejected', 95, 'a');
+    scored('Open', 70, 'b');
+    store.feedback.save({ jobId: disliked, sentiment: 'dislike' });
+
+    expect(store.jobs.digest(10).map((j) => j.title)).toEqual(['Open']);
+  });
+
+  /** An unscored job has no place in a list ranked by fit. */
+  it('leaves out jobs that have not been scored', () => {
+    const source = seedSource();
+    store.jobs.upsert(job({ title: 'Unscored', externalId: 'z' }), ctx(source, []));
+    scored('Scored', 70, 'a');
+
+    expect(store.jobs.digest(10).map((j) => j.title)).toEqual(['Scored']);
+  });
+
+  it('counts everything still waiting, not just what fits in one day', () => {
+    // Distinct words rather than numbered titles: the dedupe key strips level
+    // numerals, so "Role 1" and "Role 10" would collapse onto one record.
+    const words = [
+      'alpha',
+      'bravo',
+      'charlie',
+      'delta',
+      'echo',
+      'foxtrot',
+      'golf',
+      'hotel',
+      'india',
+      'juliet',
+      'kilo',
+      'lima',
+      'mike',
+      'november',
+      'oscar',
+      'papa',
+      'quebec',
+      'romeo',
+      'sierra',
+      'tango',
+      'uniform',
+      'victor',
+      'whiskey',
+      'xray',
+      'yankee',
+    ];
+    words.forEach((word, i) => scored(`${word} engineer`, 70, `x${i}`));
+
+    expect(store.jobs.count()).toBe(words.length);
+    expect(store.jobs.digest(20)).toHaveLength(20);
+    expect(store.jobs.pendingDigestCount()).toBe(words.length);
+  });
+
+  it('reports nothing waiting once everything has been shown', () => {
+    const id = scored('Only', 80, 'a');
+    store.jobs.markDigested([id]);
+    expect(store.jobs.pendingDigestCount()).toBe(0);
+    expect(store.jobs.digest(10)).toEqual([]);
+  });
+
+  it('ignores an empty id list rather than touching every row', () => {
+    scored('Untouched', 80, 'a');
+    expect(store.jobs.markDigested([])).toBe(0);
+    expect(store.jobs.digest(10)).toHaveLength(1);
+  });
+});

@@ -99,6 +99,9 @@ importers:
 
   packages/application-assistant:
     dependencies:
+      '@jobos/matching':
+        specifier: workspace:*
+        version: link:../matching
       '@jobos/shared':
         specifier: workspace:*
         version: link:../shared

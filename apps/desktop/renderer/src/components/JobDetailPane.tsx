@@ -29,6 +29,7 @@ import { invoke } from '../ipc.js';
 import { useApp } from '../context.js';
 import { useQuery } from '../hooks/useIpc.js';
 import { ErrorBlock, LoadingBlock } from './Layout.js';
+import { TailorPanel } from './TailorPanel.js';
 
 const STATUS_CHOICES: { value: ApplicationStatus; label: string }[] = (
   [
@@ -465,6 +466,14 @@ export function JobDetailPane({ jobId, onClose }: { jobId: number; onClose: () =
             </div>
           ) : null}
         </section>
+
+        {/* Tailored resume — only useful once the job has been scored. */}
+        {detail.match ? (
+          <section>
+            <SectionHeading>Your resume for this job</SectionHeading>
+            <TailorPanel jobId={detail.id} />
+          </section>
+        ) : null}
 
         {/* Description */}
         <section>

@@ -9,6 +9,7 @@ import { DashboardScreen } from './screens/DashboardScreen.js';
 import { DiscoverScreen } from './screens/DiscoverScreen.js';
 import { ApplicationsScreen } from './screens/ApplicationsScreen.js';
 import { SourcesScreen } from './screens/SourcesScreen.js';
+import { TodayScreen } from './screens/TodayScreen.js';
 import { ResumesScreen } from './screens/ResumesScreen.js';
 import { AnalyticsScreen } from './screens/AnalyticsScreen.js';
 import { SettingsScreen } from './screens/SettingsScreen.js';
@@ -117,6 +118,7 @@ export function App() {
           'dashboard',
           'discover',
           'applications',
+          'today',
           'sources',
           'resumes',
           'analytics',
@@ -231,6 +233,8 @@ function renderScreen(screen: ScreenId) {
       return <DiscoverScreen />;
     case 'applications':
       return <ApplicationsScreen />;
+    case 'today':
+      return <TodayScreen />;
     case 'sources':
       return <SourcesScreen />;
     case 'resumes':

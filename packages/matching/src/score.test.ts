@@ -487,3 +487,53 @@ describe('scoreJob — weight configuration', () => {
     expect(result.score).toBeLessThanOrEqual(100);
   });
 });
+
+describe('postings the matcher cannot read', () => {
+  /**
+   * The failure this guards against is subtle and was found in a live run: a
+   * 4,500-character Solidity posting yielded two recognisable skills, so the
+   * skill dimensions scored neutral, nothing was missing, and it took the top
+   * slot in the daily queue ahead of jobs that genuinely fit.
+   */
+  const OPAQUE = job({
+    title: 'Solidity Compiler Frontend Engineer',
+    descriptionText: [
+      'We are hiring a compiler engineer for our on-chain toolchain.',
+      'Requirements',
+      ...Array.from(
+        { length: 14 },
+        (_, i) =>
+          `• Deep expertise in zero-knowledge circuits, formal verification of bytecode, and elliptic-curve pairings (area ${i}).`,
+      ),
+    ].join('\n'),
+  });
+
+  it('penalises a long description that yielded almost no requirements', () => {
+    const result = run(OPAQUE);
+    const penalty = result.penalties.find((p) => p.code === 'requirements_unreadable');
+    expect(penalty).toBeDefined();
+    expect(penalty!.evidence).toMatch(/recognisable skill/i);
+  });
+
+  it('says so in the risks, rather than quietly deducting', () => {
+    const result = run(OPAQUE);
+    expect(result.explanation.risks.join(' ')).toMatch(/could not be read|requirements/i);
+  });
+
+  it('does not penalise a short posting that simply says little', () => {
+    const brief = run(
+      job({ title: 'Backend Engineer', descriptionText: 'Backend engineer wanted. Apply within.' }),
+    );
+    expect(brief.penalties.find((p) => p.code === 'requirements_unreadable')).toBeUndefined();
+  });
+
+  it('does not penalise a long posting that was read successfully', () => {
+    const understood = run(IDEAL_BACKEND);
+    expect(understood.penalties.find((p) => p.code === 'requirements_unreadable')).toBeUndefined();
+  });
+
+  /** The behaviour that actually matters: it stops outranking real matches. */
+  it('ranks an unreadable posting below one that was understood', () => {
+    expect(run(OPAQUE).score).toBeLessThan(run(IDEAL_BACKEND).score);
+  });
+});

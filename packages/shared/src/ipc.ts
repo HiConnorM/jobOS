@@ -11,6 +11,7 @@ import type {
 } from './types/candidate.js';
 import type { ScanRunSummary } from './types/company.js';
 import type { Employer, SourceConfig, SourceConfigInput } from './types/source.js';
+import type { TailoredResume } from './types/tailoring.js';
 import type {
   ApplicationRecord,
   ApplicationStatus,
@@ -24,6 +25,7 @@ import type {
   DiagnosticsInfo,
   JobDetail,
   JobFacets,
+  JobListItem,
   JobQueryResult,
   MetroOpportunity,
   MissingSkillStat,
@@ -230,6 +232,24 @@ export interface IpcContract {
    * only whether one is configured, so a compromised renderer cannot exfiltrate
    * it.
    */
+  /** The daily queue: the best jobs not yet shown. */
+  'digest:today': {
+    params: { limit?: number } | void;
+    result: { items: JobListItem[]; pending: number; generatedAt: string };
+  };
+  /** Mark a digest as reviewed so tomorrow brings different jobs. */
+  'digest:markSeen': { params: { jobIds: number[] }; result: { marked: number } };
+
+  /**
+   * A job-specific resume assembled from verified facts only. Returns the
+   * selection and its rationale for review; nothing is written until export.
+   */
+  'tailor:preview': { params: { jobId: number }; result: TailoredResume };
+  'tailor:export': {
+    params: { jobId: number };
+    result: { path: string; filename: string } | null;
+  };
+
   'credentials:status': { params: void; result: CredentialStatus };
   'credentials:setUsaJobs': {
     params: { apiKey: string; email: string } | null;
@@ -331,6 +351,10 @@ export const IPC_CHANNELS = [
   'export:applicationsCsv',
   'export:json',
   'ai:status',
+  'digest:today',
+  'digest:markSeen',
+  'tailor:preview',
+  'tailor:export',
   'credentials:status',
   'credentials:setUsaJobs',
 ] as const satisfies readonly IpcChannel[];

@@ -342,6 +342,14 @@ export const IPC_PARAM_SCHEMAS = {
 
   'ai:status': voidSchema,
 
+  'digest:today': z.union([
+    z.object({ limit: z.number().int().min(1).max(100).optional() }),
+    voidSchema,
+  ]),
+  'digest:markSeen': z.object({ jobIds: z.array(z.number().int().positive()).max(500) }),
+  'tailor:preview': z.object({ jobId: z.number().int().positive() }),
+  'tailor:export': z.object({ jobId: z.number().int().positive() }),
+
   'credentials:status': voidSchema,
   // Null clears the stored credential. The key is bounded so a malformed
   // renderer payload cannot write an unbounded blob to disk.

@@ -323,6 +323,79 @@ export class JobRepository {
     };
   }
 
+  /**
+   * The daily queue: the best jobs the user has not been shown yet.
+   *
+   * Ranked by fit rather than recency, and drawn from everything not yet
+   * digested rather than only from today's arrivals. A strong match found on a
+   * quiet Tuesday should not fall off the list because Wednesday brought more
+   * volume — the point of a daily digest is that nothing good is missed, not
+   * that it mirrors the scan schedule.
+   */
+  digest(limit: number, filter: JobQuery['filter'] = {}): JobListItem[] {
+    const where = buildWhere({ ...filter, includeHidden: false });
+    const rows = this.db.all<JobListRow>(sql`
+      SELECT
+        j.id, j.title, j.employer_id AS employerId, j.employer_name AS employerName,
+        j.provider, j.locations, j.remote_type AS remoteType,
+        j.opportunity_class AS opportunityClass,
+        j.salary_min AS salaryMin, j.salary_max AS salaryMax, j.salary_period AS salaryPeriod,
+        j.salary_annual_max AS salaryAnnualMax,
+        j.posted_at AS postedAt, j.first_seen_at AS firstSeenAt, j.apply_url AS applyUrl,
+        j.is_hidden AS isHidden,
+        cs.name AS canonicalSourceName,
+        dv.name AS discoveredViaName,
+        (SELECT COUNT(*) FROM job_source_occurrences o WHERE o.job_id = j.id) AS sourceCount,
+        m.score, m.tier, m.primary_role_family AS primaryRoleFamily,
+        m.degree_requirement AS degreeRequirement, m.clearance, m.risk_count AS riskCount,
+        COALESCE(a.status, 'discovered') AS status,
+        f.sentiment
+      FROM jobs j
+      LEFT JOIN job_matches m ON m.job_id = j.id
+      LEFT JOIN applications a ON a.job_id = j.id
+      LEFT JOIN job_feedback f ON f.job_id = j.id
+      LEFT JOIN source_configs cs ON cs.id = j.canonical_source_id
+      LEFT JOIN source_configs dv ON dv.id = j.discovered_via_source_id
+      WHERE ${where}
+        AND j.digested_at IS NULL
+        AND a.status IS NULL
+        AND (f.sentiment IS NULL OR f.sentiment <> 'dislike')
+        AND m.score IS NOT NULL
+      ORDER BY m.score DESC, j.first_seen_at DESC
+      LIMIT ${limit}
+    `);
+    return rows.map(toListItem);
+  }
+
+  /** Record that these jobs have been shown, so tomorrow brings different ones. */
+  markDigested(jobIds: number[], at = nowIso()): number {
+    if (jobIds.length === 0) return 0;
+    const result = this.db
+      .update(jobs)
+      .set({ digestedAt: at })
+      .where(inArray(jobs.id, jobIds))
+      .run();
+    return result.changes;
+  }
+
+  /** How many scored, unseen jobs are waiting. Drives the sidebar badge. */
+  pendingDigestCount(filter: JobQuery['filter'] = {}): number {
+    const where = buildWhere({ ...filter, includeHidden: false });
+    const row = this.db.get<{ n: number }>(sql`
+      SELECT COUNT(*) AS n
+      FROM jobs j
+      LEFT JOIN job_matches m ON m.job_id = j.id
+      LEFT JOIN applications a ON a.job_id = j.id
+      LEFT JOIN job_feedback f ON f.job_id = j.id
+      WHERE ${where}
+        AND j.digested_at IS NULL
+        AND a.status IS NULL
+        AND (f.sentiment IS NULL OR f.sentiment <> 'dislike')
+        AND m.score IS NOT NULL
+    `);
+    return row?.n ?? 0;
+  }
+
   tierCounts(filter: JobQuery['filter']): TierCounts {
     // Tier counts describe the queue as a whole, so the tier filter itself is
     // dropped — otherwise selecting "Excellent" would zero the other counts

@@ -570,6 +570,16 @@ function dimension(
  * average would otherwise wash out: a job needing an active TS/SCI is not 8%
  * worse than one that does not, it is essentially unavailable.
  */
+/**
+ * Thresholds for judging that a description was not understood.
+ *
+ * A short posting legitimately says little. A long one that yields almost no
+ * recognisable requirement is a parsing failure, not a simple job.
+ */
+const UNREADABLE_DESCRIPTION_CHARS = 1500;
+const MIN_RECOGNISED_SKILLS = 3;
+const UNREADABLE_PENALTY = 18;
+
 function buildPenalties(
   job: ScoreableJob,
   analysis: JobAnalysis,
@@ -577,6 +587,30 @@ function buildPenalties(
 ): MatchPenalty[] {
   const penalties: MatchPenalty[] = [];
   const candidate = context.candidate.profile;
+
+  /*
+   * A posting whose requirements could not be read scores as though it asked
+   * for almost nothing, and "nothing to miss" reads as a perfect match. A long
+   * description yielding two recognised skills is not an easy job — it is a job
+   * in a vocabulary the matcher does not know, and left alone those float to
+   * the very top of the queue while genuinely good matches sit below them.
+   *
+   * The honest response is neither to guess nor to hide it: deduct, and say so.
+   */
+  const described = job.descriptionText?.length ?? 0;
+  if (
+    described >= UNREADABLE_DESCRIPTION_CHARS &&
+    analysis.allSkills.length < MIN_RECOGNISED_SKILLS
+  ) {
+    penalties.push({
+      code: 'requirements_unreadable',
+      label: 'Requirements could not be read',
+      points: UNREADABLE_PENALTY,
+      evidence: `Only ${analysis.allSkills.length} recognisable skill${
+        analysis.allSkills.length === 1 ? '' : 's'
+      } found in a ${described}-character description, so this score rests on title and logistics rather than on what the role actually needs.`,
+    });
+  }
 
   if (analysis.clearance !== 'none' && !candidate.hasSecurityClearance) {
     if (analysis.clearanceIsObtainable) {

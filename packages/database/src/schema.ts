@@ -266,6 +266,12 @@ export const jobs = sqliteTable(
     discoveredViaSourceId: integer('discovered_via_source_id'),
     opportunityClass: text('opportunity_class').notNull().default('employment'),
     tags: text('tags').notNull().default('[]'),
+    /** When this job was last shown in the daily digest. Null means never. */
+    digestedAt: text('digested_at'),
+    /** Prior near-identical postings from the same employer. */
+    repostCount: integer('repost_count').notNull().default(0),
+    /** First sighting of the earliest matching posting, which may predate this row. */
+    originalFirstSeenAt: text('original_first_seen_at'),
   },
   (table) => ({
     sourceUnique: uniqueIndex('idx_jobs_source').on(table.provider, table.externalId),
@@ -273,6 +279,8 @@ export const jobs = sqliteTable(
     canonicalSourceIdx: index('idx_jobs_canonical_source').on(table.canonicalSourceId),
     opportunityIdx: index('idx_jobs_opportunity_class').on(table.opportunityClass),
     dedupeIdx: index('idx_jobs_dedupe').on(table.dedupeKey),
+    digestedIdx: index('idx_jobs_digested').on(table.digestedAt),
+    repostIdx: index('idx_jobs_repost').on(table.repostCount),
     contentIdx: index('idx_jobs_content_hash').on(table.contentHash),
     activeIdx: index('idx_jobs_active').on(table.isActive),
     postedIdx: index('idx_jobs_posted').on(table.postedAt),

@@ -1,5 +1,5 @@
 import { dialog, ipcMain, shell, type BrowserWindow } from 'electron';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { basename } from 'node:path';
 import type {
   AppSettings,
@@ -8,8 +8,10 @@ import type {
   IpcContract,
   IpcEventName,
   IpcEvents,
+  JobQuery,
   Logger,
   SourceKind,
+  TailoredResume,
 } from '@jobos/shared';
 import {
   AppError,
@@ -34,8 +36,8 @@ import {
   parseBoardUrl,
   resolveCanonicalUrl,
 } from '@jobos/job-sources';
-import { importResumeFile } from '@jobos/resume';
-import { buildSeedAnswers, prepareApplication } from '@jobos/application-assistant';
+import { importResumeFile, renderResumePdf } from '@jobos/resume';
+import { buildSeedAnswers, prepareApplication, tailorResume } from '@jobos/application-assistant';
 import {
   extractJobPostings,
   locationTextFromJsonLd,
@@ -516,6 +518,71 @@ function buildHandlers(): HandlerMap {
       });
     },
 
+    // ---- Daily digest ---------------------------------------------------
+    'digest:today': (params, { store }) => {
+      const limit = params?.limit ?? 20;
+      // The digest honours the active search profile, so "today's 20" means
+      // twenty jobs the user actually wants rather than twenty of anything.
+      const filter = activeProfileFilter(store);
+      return {
+        items: store.jobs.digest(limit, filter),
+        pending: store.jobs.pendingDigestCount(filter),
+        generatedAt: new Date().toISOString(),
+      };
+    },
+
+    'digest:markSeen': ({ jobIds }, { store }) => ({
+      marked: store.jobs.markDigested(jobIds),
+    }),
+
+    // ---- Resume tailoring -----------------------------------------------
+    'tailor:preview': ({ jobId }, { store }) => buildTailoredResume(store, jobId),
+
+    'tailor:export': async ({ jobId }, { store, getWindow }) => {
+      const tailored = buildTailoredResume(store, jobId);
+      const dossier = store.candidate.getDossier();
+      if (!dossier) throw new AppError('VALIDATION', 'Import a resume first');
+
+      const safe = (value: string): string =>
+        value.replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '');
+      const filename =
+        `${safe(dossier.profile.fullName)}-${safe(tailored.employerName)}-${safe(tailored.jobTitle)}.pdf`.slice(
+          0,
+          120,
+        );
+
+      const result = await dialog.showSaveDialog(getWindow() ?? undefined!, {
+        title: 'Save tailored resume',
+        defaultPath: filename,
+        filters: [{ name: 'PDF', extensions: ['pdf'] }],
+      });
+      if (result.canceled || !result.filePath) return null;
+
+      const pdf = renderResumePdf(
+        {
+          profile: dossier.profile,
+          headline: tailored.headline,
+          summary: tailored.summary,
+          skills: tailored.skills,
+          experiences: tailored.experiences,
+          projects: tailored.projects.map((p: TailoredResume['projects'][number]) => ({
+            name: p.name,
+            technologies: p.technologies,
+            highlights: p.highlights,
+          })),
+          education: dossier.education.map((e) => ({
+            institution: e.institution,
+            credential: e.credential,
+            completed: e.completed,
+          })),
+        },
+        `${dossier.profile.fullName} - ${tailored.jobTitle}`,
+      );
+
+      await writeFile(result.filePath, pdf);
+      return { path: result.filePath, filename: basename(result.filePath) };
+    },
+
     // ---- Diagnostics ----------------------------------------------------
     'diagnostics:info': async (_p, { store, appVersion }) => {
       const settings = store.settings.getAll();
@@ -626,6 +693,63 @@ function buildHandlers(): HandlerMap {
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+
+/**
+ * The filter implied by the user's enabled search profiles.
+ *
+ * The digest is the one place where showing the wrong jobs is expensive — it is
+ * meant to be the short list you work through, so an irrelevant entry costs
+ * real attention rather than a scroll.
+ */
+function activeProfileFilter(store: JobOsStore): JobQuery['filter'] {
+  const profiles = store.searchProfiles.list().filter((p) => p.enabled);
+  if (profiles.length === 0) return {};
+
+  const metroIds = [...new Set(profiles.flatMap((p) => p.metroIds))];
+  const roleFamilies = [...new Set(profiles.flatMap((p) => p.roleFamilies))];
+  const minSalary = profiles
+    .map((p) => p.minSalary)
+    .filter((v): v is number => v !== null)
+    .reduce<number | null>((lowest, v) => (lowest === null ? v : Math.min(lowest, v)), null);
+
+  return {
+    ...(metroIds.length > 0 ? { metroIds } : {}),
+    ...(roleFamilies.length > 0 ? { roleFamilies } : {}),
+    ...(minSalary !== null ? { minSalary } : {}),
+  };
+}
+
+/**
+ * Assemble a tailored resume for one job.
+ *
+ * Requires a scored job: without the analysis there is nothing to tailor
+ * *toward*, and guessing at requirements is exactly the shortcut that would
+ * produce an inaccurate document.
+ */
+function buildTailoredResume(store: JobOsStore, jobId: number): TailoredResume {
+  const job = store.jobs.getDetail(jobId);
+  if (!job) throw new AppError('NOT_FOUND', `Job ${jobId} does not exist`);
+
+  const dossier = store.candidate.getDossier();
+  if (!dossier) {
+    throw new AppError('VALIDATION', 'Import a resume before tailoring one');
+  }
+  if (!job.match) {
+    throw new AppError(
+      'VALIDATION',
+      'This job has not been scored yet, so there is nothing to tailor toward',
+    );
+  }
+
+  return tailorResume({
+    jobId,
+    jobTitle: job.title,
+    employerName: job.employerName,
+    analysis: job.match.analysis,
+    dossier,
+    variant: job.match.recommendedResumeVariant,
+  });
+}
 
 async function pickSavePath(
   window: BrowserWindow | null,

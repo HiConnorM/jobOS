@@ -153,7 +153,10 @@ describe('0001_source_provenance', () => {
   it('applies cleanly to a populated v0 database', () => {
     const db = seedV0();
     const applied = runMigrations(db, MIGRATIONS);
-    expect(applied).toEqual(['0001_source_provenance.sql']);
+    // Every migration after v0 must apply to a populated v0 database, so this
+    // list grows rather than being pinned to one file.
+    expect(applied[0]).toBe('0001_source_provenance.sql');
+    expect(applied).toEqual([...applied].sort());
     db.close();
   });
 

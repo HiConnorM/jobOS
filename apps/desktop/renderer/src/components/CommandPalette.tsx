@@ -43,6 +43,7 @@ export function CommandPalette({
       nav('dashboard', 'Dashboard'),
       nav('discover', 'Discover'),
       nav('applications', 'Applications'),
+      nav('today', 'Today'),
       nav('sources', 'Sources'),
       nav('resumes', 'Resumes'),
       nav('analytics', 'Analytics'),

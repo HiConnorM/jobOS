@@ -15,6 +15,7 @@ export * from './types/application.js';
 export * from './types/search.js';
 export * from './types/logging.js';
 export * from './types/views.js';
+export * from './types/tailoring.js';
 export * from './ipc.js';
 export * from './errors.js';
 export * from './util/text.js';
