@@ -79,10 +79,19 @@ Verified live: 3,867 postings from 14/14 sources in 22s, yielding 3,064 jobs
 across **234 distinct employers** — up from 12 employers for 12 sources before
 the split.
 
+## Phase 8 — A real application ✅
+
+`electron-builder` produces a signed-by-nobody `.dmg` you can drag to
+Applications. Migrations and the Electron-ABI SQLite binary ship as extra
+resources; `better-sqlite3` is unpacked from the asar. A pre-pack hook reads the
+Mach-O header of the bundled addon and refuses to build a bundle it does not
+match, because that mismatch installs cleanly and then dies on launch.
+
+`pnpm smoke:packaged` drives the built app over the DevTools protocol and checks
+thirteen properties of the bundle, including that data survives a restart.
+
 ## Known gaps
 
-- **Packaging.** `electron-builder` is not configured; the app runs from source.
-  Native binaries and migrations need to ship as extra resources.
 - **Renderer tests.** No component-level coverage.
 - **SmartRecruiters / Workable.** Adapters are written and correct against their
   documented shapes, but neither returned data for any sampled company, so
@@ -106,8 +115,12 @@ the split.
 
 ## Next, in order
 
-1. Package the app so it can be launched without a terminal.
+1. Ghost/repost detection — freshness confidence from observed posting history.
 2. The Apply screen — Phase 5's user-visible half.
-3. Renderer tests for Discover filtering and the scoring breakdown.
-4. Enterprise ATS coverage via employer JSON-LD, plus optional sitemap discovery.
-5. Feed application outcomes into scoring, once there is history to learn from.
+3. Employer discovery at scale: career-page finding, ATS fingerprinting, slug
+   discovery. Hundreds of employers to thousands.
+4. Enterprise coverage via sitemap discovery, which reaches the job detail pages
+   that do carry JSON-LD without needing browser automation.
+5. JobSpy as an optional experimental source, measured against what the employer
+   registry already finds before deciding whether it earns its maintenance.
+6. Renderer tests for Discover filtering and the scoring breakdown.

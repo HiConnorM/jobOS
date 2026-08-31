@@ -8,10 +8,14 @@
     "dev": "electron-vite dev",
     "build": "electron-vite build",
     "start": "electron-vite preview",
-    "package": "electron-vite build && electron-builder",
-    "clean": "rm -rf dist dist-electron out *.tsbuildinfo"
+    "package": "electron-vite build && electron-builder --config electron-builder.yml",
+    "clean": "rm -rf dist dist-electron out *.tsbuildinfo",
+    "package:dir": "electron-vite build && electron-builder --config electron-builder.yml --dir"
   },
   "dependencies": {
+    "better-sqlite3": "^11.8.1"
+  },
+  "devDependencies": {
     "@jobos/application-assistant": "workspace:*",
     "@jobos/database": "workspace:*",
     "@jobos/job-sources": "workspace:*",
@@ -19,17 +23,17 @@
     "@jobos/resume": "workspace:*",
     "@jobos/shared": "workspace:*",
     "@jobos/ui": "workspace:*",
-    "better-sqlite3": "^11.8.1"
-  },
-  "devDependencies": {
     "@types/better-sqlite3": "^7.6.12",
     "@types/react": "^18.3.18",
     "@types/react-dom": "^18.3.5",
     "@vitejs/plugin-react": "^4.3.4",
-    "electron": "^33.3.1",
+    "electron": "33.4.11",
+    "electron-builder": "^25.1.8",
     "electron-vite": "^2.3.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "vite": "^5.4.11"
-  }
+  },
+  "description": "A local job-search assistant: scans public job boards, scores every posting against your resume, and gives you a ranked daily queue.",
+  "author": "JobOS"
 }

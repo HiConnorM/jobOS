@@ -6,9 +6,36 @@ work through.
 
 No account. No server. No telemetry. No subscription. **$0/month.**
 
+## Install
+
+Build a real Mac app you can keep in Applications:
+
 ```bash
 pnpm install
 pnpm rebuild:native   # compiles better-sqlite3 for Node and Electron
+pnpm package          # writes release/JobOS-<version>.dmg
+```
+
+Open the DMG and drag JobOS to Applications.
+
+The build is **unsigned** — code signing needs a paid Apple Developer account,
+and the point of this project is that it costs nothing to run. macOS will refuse
+the first launch. Right-click the app and choose _Open_, then _Open_ again, and
+Gatekeeper remembers it. Or clear the quarantine flag:
+
+```bash
+xattr -dr com.apple.quarantine /Applications/JobOS.app
+```
+
+`pnpm package` builds for the machine you build on. Packaging is blocked if the
+compiled SQLite binary does not match the target architecture, because such a
+bundle installs cleanly and then dies on launch.
+
+### Running from source
+
+```bash
+pnpm install
+pnpm rebuild:native
 pnpm dev
 ```
 
@@ -31,6 +58,11 @@ pnpm dev
 - **Tracks applications** through a twelve-stage pipeline and tells you which
   role families, cities, salary bands, and resume variants actually produce
   interviews.
+- **Gives you a daily queue** — Today's 20, ranked by fit, drawn from everything
+  you have not seen rather than only from the last scan.
+- **Tailors your resume per job** by selecting and reordering the bullets you
+  already wrote. It never invents a claim, and it tells you what a posting asked
+  for that your resume cannot evidence.
 
 ### It will not lie about you
 

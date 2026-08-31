@@ -1,0 +1,88 @@
+appId: dev.jobos.app
+productName: JobOS
+copyright: JobOS
+
+directories:
+  buildResources: ../../build
+  output: ../../release
+
+# The main, preload, and renderer bundles, plus the manifest Electron reads to
+# find the entry point. Workspace packages are compiled into those bundles by
+# electron-vite, so nothing under packages/ needs shipping separately.
+files:
+  - dist-electron/**/*
+  - package.json
+  - '!**/*.map'
+  - '!**/*.ts'
+
+# Loaded at runtime by path rather than by import, so they must sit outside the
+# asar archive:
+#   - migrations are read as .sql text by the migration runner
+#   - better_sqlite3.node is a native binary dlopen'd by the sqlite driver
+# `packages/database/src/client.ts` looks for both under `process.resourcesPath`.
+extraResources:
+  - from: ../../packages/database/migrations
+    to: migrations
+    filter: ['**/*.sql']
+  - from: ../../native/electron
+    to: native/electron
+    filter: ['**/*.node']
+
+# better-sqlite3 stays outside the archive too. Its JavaScript resolves its own
+# addon relative to the package directory, and a path inside an asar is not a
+# real filesystem path that dlopen can open.
+asarUnpack:
+  - '**/node_modules/better-sqlite3/**'
+  - '**/node_modules/bindings/**'
+  - '**/node_modules/file-uri-to-path/**'
+
+# The rebuild is done by scripts/build-native.mjs, which produces both the Node
+# and Electron ABI binaries and verifies they actually differ. Letting
+# electron-builder rebuild as well would overwrite that work with a single
+# binary and reintroduce the ABI mismatch.
+npmRebuild: false
+nodeGypRebuild: false
+
+# Refuses to package an app whose architecture the bundled SQLite binary does
+# not match — a mismatch installs cleanly and dies on launch.
+beforePack: ../../scripts/before-pack.cjs
+
+mac:
+  category: public.app-category.productivity
+  icon: ../../build/icon.icns
+  # Architecture is deliberately not listed: electron-builder defaults to the
+  # host, which is the only one `pnpm rebuild:native` has produced a matching
+  # SQLite binary for. Building both would need the addon compiled on both.
+  target:
+    - dmg
+    - zip
+  # Unsigned builds are the default: signing needs a paid Apple Developer
+  # account, and the project's constraint is that it costs nothing to run. The
+  # trade-off is Gatekeeper's warning on first launch, documented in the README.
+  identity: null
+  hardenedRuntime: false
+  # JobOS talks to public job boards over HTTPS and nothing else. Declaring it
+  # keeps the entitlement set honest and minimal.
+  extendInfo:
+    NSHumanReadableCopyright: JobOS — a local job-search assistant
+    LSApplicationCategoryType: public.app-category.productivity
+
+dmg:
+  title: JobOS ${version}
+  contents:
+    - x: 140
+      y: 200
+      type: file
+    - x: 400
+      y: 200
+      type: link
+      path: /Applications
+
+linux:
+  category: Utility
+  icon: ../../build/icon.png
+  target: [AppImage]
+
+win:
+  icon: ../../build/icon.png
+  target: [nsis]

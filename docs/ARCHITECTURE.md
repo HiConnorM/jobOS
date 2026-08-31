@@ -149,3 +149,39 @@ profile, weights, or search profile change.
 preload (CJS so it loads regardless of `"type": "module"`), and renderer (ESM).
 Workspace packages are aliased to **source**, not `dist`, so the app can never
 run against a stale build of a package you just edited.
+
+## Packaging
+
+`electron-builder` produces a `.dmg` and a `.zip`. Three things have to leave
+the asar archive, because each is read by path rather than imported:
+
+| What                     | Where it lands              | Why                                                   |
+| ------------------------ | --------------------------- | ----------------------------------------------------- |
+| `migrations/*.sql`       | `Resources/migrations`      | read as text by the migration runner                  |
+| `better_sqlite3.node`    | `Resources/native/electron` | `dlopen` needs a real filesystem path                 |
+| `better-sqlite3` package | `app.asar.unpacked`         | its JS resolves its own addon relative to the package |
+
+`packages/database/src/client.ts` already looks under `process.resourcesPath`
+for the first two, ahead of its development fallbacks, so the same code works
+packaged and from source.
+
+The `@jobos/*` packages are **devDependencies** of the desktop app rather than
+dependencies. They are compiled into the bundles by electron-vite, and listing
+them as runtime dependencies makes electron-builder try to pack `packages/*/dist`
+as well — files that live outside the app directory and are already inside the
+bundle.
+
+Two hazards are guarded rather than documented and hoped for:
+
+- **ABI.** Node and Electron link against different ABIs.
+  `scripts/build-native.mjs` compiles both and verifies the binaries differ.
+- **Architecture.** `scripts/before-pack.cjs` reads the Mach-O header of the
+  bundled addon and refuses to package a bundle whose architecture it does not
+  match. That mismatch produces an app which installs cleanly and dies on
+  launch, so it must not be possible to ship it by accident.
+
+`pnpm smoke:packaged` then drives the built `.app` over the DevTools protocol in
+a throwaway data directory: it boots, opens SQLite, runs migrations, loads the
+starter registry, imports a PDF, writes rows, restarts, and confirms the data is
+still there. `pnpm test` proves the source is correct; this proves the bundle
+is, and the gap between those two claims is exactly where packaging bugs live.

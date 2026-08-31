@@ -2,7 +2,7 @@
   "name": "jobos",
   "version": "0.1.0",
   "private": true,
-  "description": "JobOS — local-only automated job search and application assistant",
+  "description": "JobOS \u2014 local-only automated job search and application assistant",
   "license": "UNLICENSED",
   "type": "module",
   "engines": {
@@ -21,7 +21,10 @@
     "test:watch": "vitest",
     "db:generate": "pnpm --filter @jobos/database db:generate",
     "check": "pnpm typecheck && pnpm lint && pnpm test",
-    "rebuild:native": "node scripts/build-native.mjs"
+    "rebuild:native": "node scripts/build-native.mjs",
+    "icon": "node scripts/make-icon.mjs",
+    "package": "pnpm rebuild:native && pnpm --filter @jobos/desktop package",
+    "smoke:packaged": "node --experimental-websocket scripts/smoke-packaged.mjs"
   },
   "devDependencies": {
     "@electron/rebuild": "^4.2.0",
