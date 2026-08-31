@@ -200,6 +200,18 @@ function DigestRow({
             </Badge>
             {job.degreeRequired ? <Badge tone="warning">degree required</Badge> : null}
             {job.clearanceRequired ? <Badge tone="warning">clearance</Badge> : null}
+            {job.freshness !== 'high' ? (
+              <Badge
+                tone={job.freshness === 'low' ? 'danger' : 'warning'}
+                title={
+                  job.repostCount > 0
+                    ? `This role has been posted ${job.repostCount + 1} times`
+                    : 'This posting has been on the market a while'
+                }
+              >
+                {job.freshness === 'low' ? 'possible repost' : 'not new'}
+              </Badge>
+            ) : null}
             <span style={{ fontSize: 'var(--text-2xs)', color: 'var(--text-tertiary)' }}>
               found {formatRelativeDate(job.firstSeenAt)}
               {job.canonicalSourceName ? ` · via ${job.canonicalSourceName}` : ''}

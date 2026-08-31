@@ -90,6 +90,24 @@ match, because that mismatch installs cleanly and then dies on launch.
 `pnpm smoke:packaged` drives the built app over the DevTools protocol and checks
 thirteen properties of the bundle, including that data survives a restart.
 
+## Phase 9 — Freshness and ghost detection ✅
+
+A publisher's "posted 2 days ago" is a claim they control; JobOS's own record of
+when it first saw a posting is evidence. Where the two disagree, both are shown.
+
+Freshness confidence weighs repeated postings, description similarity, a regular
+reposting cadence, closed-then-relisted history, and how long a listing has been
+continuously open. Every deduction is named and explained, and a low score
+carries a plain-language warning rather than a silent demotion — employers
+repost for legitimate reasons, and filtering those out would hide real openings.
+
+The mechanism had to follow the data model rather than the other way round. A
+relisted role keeps its employer, title, and location, so it produces the same
+dedupe key and _updates_ the original row — meaning `closed_at` is cleared and
+the reappearance would vanish. The count is therefore incremented at the moment
+of reactivation. Reposts that do create their own row are found separately, by
+trigram similarity over the description.
+
 ## Known gaps
 
 - **Renderer tests.** No component-level coverage.
@@ -115,12 +133,11 @@ thirteen properties of the bundle, including that data survives a restart.
 
 ## Next, in order
 
-1. Ghost/repost detection — freshness confidence from observed posting history.
-2. The Apply screen — Phase 5's user-visible half.
-3. Employer discovery at scale: career-page finding, ATS fingerprinting, slug
+1. The Apply screen — Phase 5's user-visible half.
+2. Employer discovery at scale: career-page finding, ATS fingerprinting, slug
    discovery. Hundreds of employers to thousands.
-4. Enterprise coverage via sitemap discovery, which reaches the job detail pages
+3. Enterprise coverage via sitemap discovery, which reaches the job detail pages
    that do carry JSON-LD without needing browser automation.
-5. JobSpy as an optional experimental source, measured against what the employer
+4. JobSpy as an optional experimental source, measured against what the employer
    registry already finds before deciding whether it earns its maintenance.
-6. Renderer tests for Discover filtering and the scoring breakdown.
+5. Renderer tests for Discover filtering and the scoring breakdown.

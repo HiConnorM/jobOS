@@ -204,3 +204,35 @@ roles.
 | Strong        | 70–84 |
 | Possible      | 55–69 |
 | Deprioritized | < 55  |
+
+## Posting freshness
+
+Separate from fit, and deliberately not folded into the score.
+
+A job board's posting date is a claim the publisher controls. JobOS records when
+_it_ first saw each posting, which lets it say something the publisher's date
+cannot: how long the role has actually been on the market.
+
+`assessFreshness` starts at full confidence and deducts for each observation
+that contradicts it:
+
+| Signal                     | Deduction   | What it means                                       |
+| -------------------------- | ----------- | --------------------------------------------------- |
+| Reposted                   | 12, +7 each | The same role has appeared before                   |
+| Description unchanged      | 10          | ≥92% identical to the previous posting              |
+| Regular cadence            | 16          | Reposted on a rhythm — a standing listing           |
+| Closed then relisted       | 8           | The earlier close was not a hire                    |
+| Continuously open          | 20          | Listed 150+ days without closing                    |
+| Claimed date is optimistic | 14          | The stated date is 21+ days newer than the evidence |
+
+Similarity is Jaccard overlap of word **trigrams**, not single words. Two
+different roles at one company share most of their vocabulary — the benefits,
+the company blurb, the equal-opportunity paragraph — and look near-identical on
+a bag-of-words measure. Word order is what separates a genuine repost from a
+similar-but-different role.
+
+Thresholds are deliberately conservative in one direction: wrongly telling
+someone a real opening is a ghost listing could cost them a job, while missing
+one repost costs an hour. So a repost is only called when the observed history
+genuinely contradicts the claim, and the result is always a labelled signal with
+its reasoning attached — never a filter.

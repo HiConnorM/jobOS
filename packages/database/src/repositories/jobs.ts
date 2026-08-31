@@ -11,6 +11,7 @@ import type {
   NormalizedJob,
   ParsedLocation,
   RemoteType,
+  FreshnessConfidence,
   ResumeVariant,
   RoleFamily,
   SalaryPeriod,
@@ -20,6 +21,8 @@ import {
   APPLICATION_STATUS_LABELS,
   MATCH_TIER_LABELS,
   ROLE_FAMILY_LABELS,
+  assessFreshness,
+  descriptionSimilarity,
   formatSalaryRange,
   normalizeTitle,
   SOURCE_PRIORITY,
@@ -37,6 +40,18 @@ import {
   jobs,
 } from '../schema.js';
 import { nowIso, parseJson, parseStringArray, stringifyJson } from '../json.js';
+
+/**
+ * How alike two descriptions must be to count as the same role reposted.
+ *
+ * Deliberately high. A false positive tells the user a genuinely new opening is
+ * a ghost listing, which could cost them a job; a false negative only means one
+ * repost goes unflagged.
+ */
+const REPOST_SIMILARITY = 0.72;
+
+/** Bound on the per-employer scan, so an insert cannot become quadratic. */
+const MAX_REPOST_CANDIDATES = 60;
 
 export interface UpsertResult {
   jobId: number;
@@ -156,12 +171,29 @@ export class JobRepository {
     };
 
     if (!duplicate) {
+      // Before storing a new posting, look for earlier ones of the same role by
+      // the same employer. A role reposted every few weeks is a standing
+      // listing, and the employer's "posted 2 days ago" says nothing about
+      // that — but JobOS's own observation history does.
+      const history = this.findPriorPostings(
+        context.employerId,
+        normalizeTitle(job.title),
+        job.descriptionText,
+      );
+
       const inserted = this.db
         .insert(jobs)
         .values({
           ...canonicalValues,
           firstSeenAt: seenAt,
           discoveredViaSourceId: context.sourceConfigId,
+          // Counts relists of *this* row, so a new one starts at zero. Earlier
+          // postings that live as separate rows are found again on read, and
+          // adding them here too would count each of them twice.
+          repostCount: 0,
+          // The date, though, is pinned now: it is what lets a list row show how
+          // long the role has been on the market without re-running similarity.
+          originalFirstSeenAt: history[0]?.firstSeenAt ?? seenAt,
         })
         .returning({ id: jobs.id })
         .get();
@@ -174,10 +206,36 @@ export class JobRepository {
         canonicalPriority: jobs.canonicalPriority,
         provider: jobs.provider,
         externalId: jobs.externalId,
+        isActive: jobs.isActive,
+        firstSeenAt: jobs.firstSeenAt,
+        repostCount: jobs.repostCount,
+        originalFirstSeenAt: jobs.originalFirstSeenAt,
       })
       .from(jobs)
       .where(eq(jobs.id, duplicate.id))
       .get();
+
+    /*
+     * A repost usually lands here rather than as a new row: the same role at
+     * the same employer and location produces the same dedupe key, so the
+     * second posting updates the first. Left alone the update would clear
+     * `closed_at` and the reappearance would vanish — the record would show one
+     * posting open since April rather than a role that has been filled and
+     * relisted.
+     *
+     * So the count is incremented at the moment of reactivation, and the
+     * original sighting date is pinned before `canonicalValues` overwrites it.
+     */
+    const reactivated = existing?.isActive === false;
+    const repostFields = reactivated
+      ? {
+          repostCount: (existing?.repostCount ?? 0) + 1,
+          originalFirstSeenAt: existing?.originalFirstSeenAt ?? existing?.firstSeenAt ?? seenAt,
+        }
+      : {
+          repostCount: existing?.repostCount ?? 0,
+          originalFirstSeenAt: existing?.originalFirstSeenAt ?? existing?.firstSeenAt ?? seenAt,
+        };
 
     const isSameSource =
       duplicate.provider === job.provider && duplicate.externalId === job.externalId;
@@ -190,7 +248,11 @@ export class JobRepository {
 
     if (isSameSource) {
       // Refreshing the record that already owns this job.
-      this.db.update(jobs).set(canonicalValues).where(eq(jobs.id, duplicate.id)).run();
+      this.db
+        .update(jobs)
+        .set({ ...canonicalValues, ...repostFields })
+        .where(eq(jobs.id, duplicate.id))
+        .run();
       this.recordOccurrence(duplicate.id, job, context, priority, true, seenAt);
       return { jobId: duplicate.id, outcome: 'updated', promoted: false };
     }
@@ -198,7 +260,11 @@ export class JobRepository {
     if (outranksExisting) {
       // A better source has been found: it takes over the canonical fields —
       // description, salary, and crucially the employer's own application URL.
-      this.db.update(jobs).set(canonicalValues).where(eq(jobs.id, duplicate.id)).run();
+      this.db
+        .update(jobs)
+        .set({ ...canonicalValues, ...repostFields })
+        .where(eq(jobs.id, duplicate.id))
+        .run();
       this.db
         .update(jobSourceOccurrences)
         .set({ isCanonical: false })
@@ -213,7 +279,7 @@ export class JobRepository {
     // not closed while an aggregator still lists it.
     this.db
       .update(jobs)
-      .set({ lastSeenAt: seenAt, isActive: true, closedAt: null })
+      .set({ lastSeenAt: seenAt, isActive: true, closedAt: null, ...repostFields })
       .where(eq(jobs.id, duplicate.id))
       .run();
     this.recordOccurrence(duplicate.id, job, context, priority, false, seenAt);
@@ -221,6 +287,55 @@ export class JobRepository {
   }
 
   /** Record (or refresh) one source's sighting of a job. */
+  /**
+   * Earlier postings of the same role by the same employer, oldest first.
+   *
+   * Narrowed to a matching normalised title before any text comparison is done:
+   * similarity is the expensive part, and an employer with hundreds of open
+   * roles would otherwise make every insert quadratic. Closed postings are
+   * included deliberately — a role that was filled and reposted is exactly the
+   * pattern worth surfacing.
+   */
+  private findPriorPostings(
+    employerId: number,
+    normalizedTitle: string,
+    descriptionText: string,
+  ): {
+    jobId: number;
+    firstSeenAt: string;
+    lastSeenAt: string;
+    closedAt: string | null;
+    similarity: number;
+  }[] {
+    if (!descriptionText.trim()) return [];
+
+    const candidates = this.db.all<{
+      id: number;
+      description_text: string;
+      first_seen_at: string;
+      last_seen_at: string;
+      closed_at: string | null;
+    }>(sql`
+      SELECT id, description_text, first_seen_at, last_seen_at, closed_at
+      FROM jobs
+      WHERE employer_id = ${employerId}
+        AND normalized_title = ${normalizedTitle}
+      ORDER BY first_seen_at ASC
+      LIMIT ${MAX_REPOST_CANDIDATES}
+    `);
+
+    return candidates
+      .map((row) => ({
+        jobId: row.id,
+        firstSeenAt: row.first_seen_at,
+        lastSeenAt: row.last_seen_at,
+        closedAt: row.closed_at,
+        similarity: descriptionSimilarity(descriptionText, row.description_text ?? ''),
+      }))
+      .filter((row) => row.similarity >= REPOST_SIMILARITY)
+      .sort((a, b) => a.firstSeenAt.localeCompare(b.firstSeenAt));
+  }
+
   private recordOccurrence(
     jobId: number,
     job: NormalizedJob,
@@ -292,6 +407,8 @@ export class JobRepository {
         cs.name AS canonicalSourceName,
         dv.name AS discoveredViaName,
         (SELECT COUNT(*) FROM job_source_occurrences o WHERE o.job_id = j.id) AS sourceCount,
+        j.repost_count AS repostCount,
+        j.original_first_seen_at AS originalFirstSeenAt,
         m.score, m.tier, m.primary_role_family AS primaryRoleFamily,
         m.degree_requirement AS degreeRequirement, m.clearance, m.risk_count AS riskCount,
         COALESCE(a.status, 'discovered') AS status,
@@ -537,6 +654,26 @@ export class JobRepository {
           : null,
     }));
 
+    // Recomputed on read rather than cached: `repost_count` is a snapshot from
+    // the moment the row was inserted, and more postings may have appeared
+    // since. The query is bounded to one employer and title, so it is cheap.
+    const priors = this.findPriorPostings(
+      job.employerId,
+      job.normalizedTitle,
+      job.descriptionText ?? '',
+    ).filter((p) => p.jobId !== id);
+
+    const freshness = assessFreshness({
+      firstSeenAt: job.originalFirstSeenAt ?? job.firstSeenAt,
+      lastSeenAt: job.lastSeenAt,
+      postedAt: job.postedAt,
+      isActive: job.isActive,
+      // Relists update this same row, so the count they left behind is the only
+      // record of them — `closed_at` is cleared the moment the job reappears.
+      relistCount: job.repostCount ?? 0,
+      priors,
+    });
+
     const discoveredViaRow = job.discoveredViaSourceId
       ? this.db.get<{ id: number; name: string; provider: string }>(sql`
           SELECT id, name, provider FROM source_configs WHERE id = ${job.discoveredViaSourceId}
@@ -591,6 +728,7 @@ export class JobRepository {
       applyUrl: job.applyUrl,
       sourceUrl: job.sourceUrl,
       isActive: job.isActive,
+      freshness,
       match: match
         ? {
             score: match.score,
@@ -710,6 +848,8 @@ interface JobListRow {
   canonicalSourceName: string | null;
   discoveredViaName: string | null;
   sourceCount: number;
+  repostCount: number | null;
+  originalFirstSeenAt: string | null;
   locations: string;
   remoteType: string;
   salaryMin: number | null;
@@ -766,6 +906,27 @@ interface ScoringRow {
   scoreAdjustment: number;
 }
 
+/**
+ * Cheap freshness label for a list row.
+ *
+ * Uses only what the row already carries — the repost count and how long the
+ * role has been on the market. The detail view recomputes the full assessment,
+ * including description similarity, which is far too expensive to run for every
+ * row of a query.
+ */
+function summariseFreshness(row: JobListRow): FreshnessConfidence {
+  const reposts = row.repostCount ?? 0;
+  const since = row.originalFirstSeenAt ?? row.firstSeenAt;
+  const days = Math.max(0, (Date.now() - new Date(since).getTime()) / 86_400_000);
+
+  // Calibrated against the full assessment so a row and its detail pane never
+  // disagree: one relist alone scores 80 there, which is still high, and a
+  // badge saying otherwise would just look like a bug.
+  if (reposts >= 3 || days >= 150) return 'low';
+  if (reposts >= 2 || days >= 90) return 'moderate';
+  return 'high';
+}
+
 function toListItem(row: JobListRow): JobListItem {
   const locations = parseJson<ParsedLocation[]>(row.locations, []);
   return {
@@ -781,6 +942,11 @@ function toListItem(row: JobListRow): JobListItem {
         ? row.discoveredViaName
         : null,
     sourceCount: row.sourceCount ?? 1,
+    // A list row gets the summary rather than a full assessment: the detail
+    // pane recomputes properly, and running that per row would make the query
+    // hundreds of extra lookups.
+    freshness: summariseFreshness(row),
+    repostCount: row.repostCount ?? 0,
     opportunityClass: row.opportunityClass as JobListItem['opportunityClass'],
     locationLabel: describeLocations(locations),
     remoteType: row.remoteType as RemoteType,

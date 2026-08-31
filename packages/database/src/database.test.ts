@@ -1157,3 +1157,176 @@ describe('daily digest', () => {
     expect(store.jobs.digest(10)).toHaveLength(1);
   });
 });
+
+describe('repost detection', () => {
+  const BODY =
+    'Build and operate backend services in TypeScript on Node.js and PostgreSQL for the platform team, owning design through deployment.';
+
+  /**
+   * The path a repost actually takes.
+   *
+   * A relisted role has the same employer, title, and location, so it produces
+   * the same dedupe key and *updates* the original row rather than creating a
+   * second one. The employer closing the req first is what makes it a repost
+   * rather than an ordinary rescan.
+   */
+  function closeAndRelist(seenAt: string, externalId: string) {
+    const source = store.sources.findBySource('ashby', 'example')!;
+    store.jobs.closeMissing([source.id], seenAt);
+    return store.jobs.upsert(job({ externalId, descriptionText: BODY }), {
+      ...ctx(source, []),
+      seenAt,
+    });
+  }
+
+  function firstPosting(seenAt: string) {
+    const source = seedSource();
+    return store.jobs.upsert(job({ externalId: 'original', descriptionText: BODY }), {
+      ...ctx(source, []),
+      seenAt,
+    });
+  }
+
+  it('counts a relisted role rather than treating it as still open', () => {
+    const first = firstPosting('2026-04-17T00:00:00.000Z');
+    closeAndRelist('2026-06-01T00:00:00.000Z', 'repost-1');
+    const third = closeAndRelist('2026-08-30T00:00:00.000Z', 'repost-2');
+
+    expect(third.jobId).toBe(first.jobId);
+    expect(store.jobs.count()).toBe(1);
+    expect(store.jobs.getDetail(first.jobId)!.freshness.repostCount).toBe(2);
+  });
+
+  /**
+   * The point of the whole feature: the employer's date says this is new, and
+   * JobOS can say how long the role has actually been on the market.
+   */
+  it('remembers the original sighting after a relist clears the close date', () => {
+    const first = firstPosting('2026-04-17T00:00:00.000Z');
+    closeAndRelist('2026-08-30T00:00:00.000Z', 'repost-1');
+
+    const detail = store.jobs.getDetail(first.jobId)!;
+    expect(detail.freshness.originalFirstObservedAt).toBe('2026-04-17T00:00:00.000Z');
+    expect(detail.freshness.reappeared).toBe(true);
+    expect(detail.freshness.daysOnMarket).toBeGreaterThan(100);
+  });
+
+  it('treats a genuinely first posting as fresh', () => {
+    const only = firstPosting(new Date().toISOString());
+    const detail = store.jobs.getDetail(only.jobId)!;
+
+    expect(detail.freshness.repostCount).toBe(0);
+    expect(detail.freshness.confidence).toBe('high');
+    expect(detail.freshness.warning).toBeNull();
+  });
+
+  it('does not count an ordinary rescan as a repost', () => {
+    const first = firstPosting('2026-08-01T00:00:00.000Z');
+    const source = store.sources.findBySource('ashby', 'example')!;
+    // Seen again without ever having been closed.
+    store.jobs.upsert(job({ descriptionText: BODY }), ctx(source, []));
+
+    expect(store.jobs.getDetail(first.jobId)!.freshness.repostCount).toBe(0);
+  });
+
+  it('warns about a role relisted repeatedly', () => {
+    firstPosting('2026-03-01T00:00:00.000Z');
+    const last = closeAndRelist('2026-04-17T00:00:00.000Z', 'r1');
+    closeAndRelist('2026-05-18T00:00:00.000Z', 'r2');
+    closeAndRelist('2026-06-17T00:00:00.000Z', 'r3');
+    closeAndRelist('2026-08-30T00:00:00.000Z', 'r4');
+
+    const detail = store.jobs.getDetail(last.jobId)!;
+    expect(detail.freshness.repostCount).toBe(4);
+    expect(detail.freshness.confidence).toBe('low');
+    expect(detail.freshness.warning).toMatch(/evergreen|ghost/i);
+  });
+
+  it('exposes a cheap freshness summary on list rows', () => {
+    firstPosting('2026-03-01T00:00:00.000Z');
+    closeAndRelist('2026-04-17T00:00:00.000Z', 'r1');
+    closeAndRelist('2026-06-17T00:00:00.000Z', 'r2');
+    closeAndRelist('2026-08-30T00:00:00.000Z', 'r3');
+
+    const row = store.jobs.query({ filter: {}, sort: 'newest', limit: 5, offset: 0 }).items[0]!;
+    expect(row.repostCount).toBe(3);
+    expect(row.freshness).toBe('low');
+  });
+
+  /**
+   * The list badge and the detail pane must not contradict each other. A single
+   * relist scores 80 in the full assessment, which is still high.
+   */
+  it('agrees with the detail pane on a single relist', () => {
+    const first = firstPosting(new Date().toISOString());
+    closeAndRelist(new Date().toISOString(), 'r1');
+
+    const row = store.jobs.query({ filter: {}, sort: 'newest', limit: 5, offset: 0 }).items[0]!;
+    const detail = store.jobs.getDetail(first.jobId)!;
+    expect(row.freshness).toBe(detail.freshness.confidence);
+  });
+
+  /**
+   * A separately-listed role that is genuinely the same work — a second req, a
+   * different location — is found by description similarity instead.
+   */
+  it('finds a repost that was listed as a separate row', () => {
+    const source = seedSource();
+    store.jobs.upsert(job({ externalId: 'a', descriptionText: BODY }), {
+      ...ctx(source, []),
+      seenAt: '2026-04-17T00:00:00.000Z',
+    });
+
+    const second = store.jobs.upsert(
+      job({
+        externalId: 'b',
+        // Lightly edited, as a second req usually is. An identical description
+        // would produce an identical content hash and collapse into one row.
+        descriptionText: `${BODY} This req is for the Austin office.`,
+        locationRaw: 'Austin, TX',
+        locations: parseLocations('Austin, TX', DEFAULT_METRO_AREAS),
+      }),
+      { ...ctx(source, []), seenAt: '2026-08-30T00:00:00.000Z' },
+    );
+
+    expect(store.jobs.count()).toBe(2);
+    const detail = store.jobs.getDetail(second.jobId)!;
+    expect(detail.freshness.repostCount).toBe(1);
+    expect(detail.freshness.similarity).toBeGreaterThan(0.7);
+  });
+
+  it('does not treat a different role at the same employer as a repost', () => {
+    const source = seedSource();
+    store.jobs.upsert(job({ externalId: 'a', descriptionText: BODY }), ctx(source, []));
+
+    const different = store.jobs.upsert(
+      job({
+        externalId: 'design-1',
+        title: 'Product Designer',
+        descriptionText:
+          'Lead product design across research, interaction, and visual direction for our consumer surfaces.',
+      }),
+      ctx(source, []),
+    );
+
+    expect(store.jobs.getDetail(different.jobId)!.freshness.repostCount).toBe(0);
+  });
+
+  it('does not count another employer’s posting as a repost', () => {
+    const source = seedSource();
+    store.jobs.upsert(job({ externalId: 'a', descriptionText: BODY }), ctx(source, []));
+
+    const other = store.sources.save({
+      name: 'Globex',
+      provider: 'lever',
+      sourceKind: 'employer_ats',
+      identifier: 'globex',
+    });
+    const elsewhere = store.jobs.upsert(
+      job({ provider: 'lever', externalId: 'g-1', descriptionText: BODY }),
+      ctx(other, [], 'Globex'),
+    );
+
+    expect(store.jobs.getDetail(elsewhere.jobId)!.freshness.repostCount).toBe(0);
+  });
+});

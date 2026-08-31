@@ -1,6 +1,7 @@
 import type { RemoteType, SalaryPeriod, ParsedLocation } from './job.js';
 import type { OpportunityClass, SourceAttribution, SourceKind, SourceProvider } from './source.js';
 import type { ApplicationStatus } from './application.js';
+import type { FreshnessAssessment, FreshnessConfidence } from './freshness.js';
 import type {
   DimensionScore,
   JobAnalysis,
@@ -24,6 +25,10 @@ export interface JobListItem {
   discoveredViaName: string | null;
   /** How many distinct sources have reported this job. */
   sourceCount: number;
+  /** Confidence that this posting is as new as it claims. */
+  freshness: FreshnessConfidence;
+  /** Prior postings of the same role by this employer. */
+  repostCount: number;
   opportunityClass: OpportunityClass;
   locationLabel: string;
   remoteType: RemoteType;
@@ -103,6 +108,8 @@ export interface JobDetail {
   applyUrl: string;
   sourceUrl: string;
   isActive: boolean;
+  /** What the observed history says about the claimed posting date. */
+  freshness: FreshnessAssessment;
   match: {
     score: number;
     baseScore: number;

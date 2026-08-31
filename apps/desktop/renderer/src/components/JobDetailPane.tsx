@@ -30,6 +30,7 @@ import { useApp } from '../context.js';
 import { useQuery } from '../hooks/useIpc.js';
 import { ErrorBlock, LoadingBlock } from './Layout.js';
 import { TailorPanel } from './TailorPanel.js';
+import { FreshnessPanel } from './FreshnessPanel.js';
 
 const STATUS_CHOICES: { value: ApplicationStatus; label: string }[] = (
   [
@@ -328,6 +329,12 @@ export function JobDetailPane({ jobId, onClose }: { jobId: number; onClose: () =
             </div>
           </section>
         ) : null}
+
+        {/* Freshness — how old this posting really is, versus what it claims. */}
+        <section>
+          <SectionHeading>How fresh this posting is</SectionHeading>
+          <FreshnessPanel freshness={detail.freshness} />
+        </section>
 
         {/* Provenance */}
         <section>
