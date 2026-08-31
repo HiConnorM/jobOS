@@ -290,6 +290,38 @@ describe('scan pipeline', () => {
     expect(detail.occurrences.filter((o) => o.isCanonical)).toHaveLength(1);
   });
 
+  /**
+   * A publisher's stated minimum interval is a condition of using their feed,
+   * not a preference of ours, so a hand-picked single-source scan must not be
+   * able to click past it.
+   */
+  it('honours a publisher rate floor even on an explicitly requested scan', async () => {
+    const remotive = store.sources.save({
+      name: 'Remotive',
+      provider: 'remotive',
+      sourceKind: 'aggregate_api',
+      identifier: 'software-dev',
+      minScanIntervalMinutes: 360,
+    });
+    // Pretend it succeeded a minute ago.
+    store.sources.recordScanResult(remotive.id, { ok: true, jobCount: 5, error: null });
+
+    const scanner = buildScanner({});
+    await expect(scanner.run({ sourceIds: [remotive.id] })).rejects.toThrow(/how often/i);
+  });
+
+  it('explains that a discovery source is not scanned rather than failing vaguely', async () => {
+    const discovery = store.sources.save({
+      name: 'HiringCafe',
+      provider: 'hiringcafe',
+      sourceKind: 'discovery',
+      identifier: 'hiringcafe',
+    });
+
+    const scanner = buildScanner({});
+    await expect(scanner.run({ sourceIds: [discovery.id] })).rejects.toThrow(/Open search/i);
+  });
+
   it('refuses to run two scans at once', async () => {
     seedSources();
     const scanner = buildScanner({
@@ -305,7 +337,7 @@ describe('scan pipeline', () => {
 
   it('reports a clear error when nothing is enabled', async () => {
     const scanner = buildScanner({});
-    await expect(scanner.run()).rejects.toThrow(/no sources are due/i);
+    await expect(scanner.run()).rejects.toThrow(/no sources are enabled/i);
   });
 
   it('scans a single company on request', async () => {

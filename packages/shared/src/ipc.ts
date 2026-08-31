@@ -46,7 +46,7 @@ export interface IpcContract {
 
   'onboarding:status': {
     params: void;
-    result: { complete: boolean; hasResume: boolean; hasProfile: boolean; hasCompanies: boolean };
+    result: { complete: boolean; hasResume: boolean; hasProfile: boolean; hasSources: boolean };
   };
   'onboarding:complete': { params: void; result: AppSettings };
   'onboarding:loadStarterRegistry': { params: void; result: { added: number; skipped: number } };

@@ -91,19 +91,31 @@ export class Scanner {
 
     // Discovery sources have nothing to fetch, and a keyed provider without a
     // key would fail every scan — both are skipped rather than reported as
-    // errors the user cannot act on. An explicit single-source scan overrides
-    // the interval floor, since the user asked for it directly.
+    // errors the user cannot act on.
+    //
+    // `isDueForScan` is applied even when the user asked for one source by
+    // hand. It enforces only the publisher's own stated minimum interval, which
+    // is a condition of using their feed rather than a preference of ours — a
+    // Scan button that could be clicked past it would breach their terms.
+    const skipped = { discovery: 0, needsKey: 0, tooSoon: 0 };
     const sources = requested.filter((source) => {
-      if (source.sourceKind === 'discovery') return false;
-      if (source.requiresApiKey && !this.credentials?.usajobs?.apiKey) return false;
-      return options.sourceIds?.length ? true : this.store.sources.isDueForScan(source);
+      if (source.sourceKind === 'discovery') {
+        skipped.discovery++;
+        return false;
+      }
+      if (source.requiresApiKey && !this.credentials?.usajobs?.apiKey) {
+        skipped.needsKey++;
+        return false;
+      }
+      if (!this.store.sources.isDueForScan(source)) {
+        skipped.tooSoon++;
+        return false;
+      }
+      return true;
     });
 
     if (sources.length === 0) {
-      throw new AppError(
-        'VALIDATION',
-        'No sources are due for a scan right now. Add or enable one on the Sources screen.',
-      );
+      throw new AppError('VALIDATION', describeNothingToScan(requested.length, skipped));
     }
 
     this.controller = new AbortController();
@@ -460,4 +472,31 @@ export class Scanner {
   get runId(): number | null {
     return this.currentRunId;
   }
+}
+
+/**
+ * Say why a scan found nothing to do.
+ *
+ * "Nothing to scan" has four quite different causes, and telling the user which
+ * one applies is the difference between an actionable message and a dead end —
+ * especially "wait, this board caps how often we may ask", which is not a
+ * failure at all.
+ */
+function describeNothingToScan(
+  requested: number,
+  skipped: { discovery: number; needsKey: number; tooSoon: number },
+): string {
+  if (requested === 0) {
+    return 'No sources are enabled. Enable one on the Sources screen.';
+  }
+  if (skipped.tooSoon > 0) {
+    return `Nothing to scan yet — ${skipped.tooSoon === 1 ? 'that source caps' : 'those sources cap'} how often they may be fetched, and the interval has not elapsed. Try again later, or scan a different source.`;
+  }
+  if (skipped.needsKey > 0) {
+    return 'That source needs an API key. Add one under Settings → Federal jobs (USAJOBS).';
+  }
+  if (skipped.discovery > 0) {
+    return 'Discovery sources are not scanned automatically. Use “Open search”, then import a job by URL.';
+  }
+  return 'No sources are due for a scan right now.';
 }

@@ -183,7 +183,7 @@ function buildHandlers(): HandlerMap {
         complete: settings.onboardingComplete,
         hasResume: store.resumes.count() > 0,
         hasProfile: store.candidate.getProfileId() !== null,
-        hasCompanies: store.sources.count() > 0,
+        hasSources: store.sources.count() > 0,
       };
     },
 
